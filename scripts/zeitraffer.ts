@@ -19,6 +19,8 @@ import {
 } from '../src/game/sim';
 import type { BuildingType, GameState, Need, Resource } from '../src/game/types';
 import { RESOURCES } from '../src/game/types';
+import { armyPower, campPower, PREPARED_RATIO } from '../src/game/military';
+import { autoAbilities, battleTick, createBattle, finishBattle } from '../src/game/battle';
 
 const seed = Number(process.env.SEED ?? 12345);
 const H = 3600;
@@ -81,11 +83,15 @@ function botAct(s: GameState): boolean {
     const sl = s.quests.slots[i];
     if ('quest' in sl && questDone(s, sl.quest) && claimQuest(s, i)) return true;
   }
+  if ((s.camps.length || s.buildings.length >= 8) && !s.buildings.some((b) => b.type === 'barracks') && tryBuild(s, 'barracks')) return true;
   const castle = s.buildings.find((b) => b.type === 'castle')!;
   if (!upgradeProblem(s, castle) && s.buildings.length >= 4 + castle.level * 3) return upgrade(s, castle.id).ok;
   // Burg-Ausbau passt nicht ins Lager → Lagerhaus
   const cc = upgradeCost(castle, s);
   if (castle.level < 5 && RESOURCES.some((k) => (cc[k] ?? 0) > cap(s)) && tryBuild(s, 'storehouse')) return true;
+  // Militär: Kaserne früh, dann Schießstand und Späher
+  for (const t of ['range', 'scout'] as BuildingType[])
+    if (s.buildings.length >= 6 && !s.buildings.some((b) => b.type === t) && !lockedBy(s, t) && reserveOk(s, buildCost(s, t)) && tryBuild(s, t)) return true;
   if (!s.research.current) for (const r of RESEARCH) if (!researchProblem(s, r.id)) return startResearch(s, r.id).ok;
   // Bedürfnisse: Versorgungsgebäude dort, wo Häuser unversorgt sind
   for (const n of activeNeeds(s)) {
@@ -147,6 +153,20 @@ function meadows(s: GameState, b: number) {
 }
 
 let tAt = 0;
+const fights: { at: number; win: boolean; seconds: number; ratio: number }[] = [];
+const campTimes: number[] = [];
+let seenCamps = new Set<number>();
+/** Angreifen, wenn das Heer gut vorbereitet ist. Aktive Spieler setzen Fähigkeiten ein. */
+function botFight(s: GameState, active: boolean) {
+  for (const c of s.camps) if (!seenCamps.has(c.id)) { seenCamps.add(c.id); campTimes.push(tAt); }
+  const camp = [...s.camps].sort((a, b) => campPower(a) - campPower(b))[0];
+  if (!camp || armyPower(s) < PREPARED_RATIO * campPower(camp)) return;
+  const ratio = armyPower(s) / campPower(camp);
+  const b = createBattle(s, camp);
+  while (!b.result) { if (active) autoAbilities(b); battleTick(b); }
+  const r = finishBattle(s, b);
+  fights.push({ at: tAt, win: r.win, seconds: r.seconds, ratio });
+}
 const milestones: Record<string, number> = {};
 function mark(s: GameState) {
   const key = (k: string, ok: boolean) => { if (ok && milestones[k] === undefined) milestones[k] = tAt; };
@@ -156,6 +176,7 @@ function mark(s: GameState) {
   key('Stadt', s.settlement >= 2);
   key('Burg 5', castleLevel(s) >= 5);
   key('Königreich', s.settlement >= 3);
+  key('Erster Kampf', s.stats.battlesWon + s.stats.battlesLost > 0);
 }
 
 /** Aktive Zeit: alle 20 Sekunden handelt der Bot. */
@@ -166,6 +187,7 @@ function playActive(s: GameState, seconds: number) {
     tAt += TICK;
     if (Math.round(t / TICK) % Math.round(20 / TICK) === 0) {
       for (let i = 0; i < 20 && botAct(s); i++);
+      botFight(s, true);
       mark(s);
     }
   }
@@ -244,6 +266,19 @@ if (mode === 'aktiv') {
   checks.push(['Erste Produktionskette läuft in den ersten 30 Minuten', (milestones['Kette läuft (Mehl)'] ?? Infinity) <= 30 * 60]);
   const k = milestones['Königreich'] ?? Infinity;
   checks.push(['Königreich nach etwa 3 Tagen (2–4)', k >= 2 * 86400 && k <= 4 * 86400]);
+  const won = fights.filter((f) => f.win).length;
+  const dur = fights.map((f) => f.seconds);
+  const gaps = campTimes.slice(1).map((t, i) => t - campTimes[i]);
+  console.log(`\nKämpfe: ${fights.length}, gewonnen ${won}, Dauer ${Math.min(...dur).toFixed(0)}–${Math.max(...dur).toFixed(0)} s, Lager entstanden: ${campTimes.length}, offen: ${s.camps.length}, Burg-Leben ${s.lives}`);
+  console.log(`Abstand zwischen Lagern (Spielzeit): ${gaps.map((g) => (g / 60).toFixed(0)).join(', ')} Min`);
+  console.log(`Heer: ${Object.entries(s.army).map(([k, t]) => `${k} ${t.count}`).join(', ')}, Helden ${s.heroes.map((h) => `${h.id} ${h.level}`).join(', ')}`);
+  if (process.env.KAMPF) for (const f of fights) console.log(`  ${fmtT(f.at).padEnd(9)} ${f.win ? 'Sieg' : 'Nied.'} ${f.seconds.toFixed(0)} s  Verhältnis ${f.ratio.toFixed(2)}`);
+  const first = milestones['Erster Kampf'] ?? Infinity;
+  checks.push(['Erster Kampf nach 10–15 Minuten Spiel', first >= 8 * 60 && first <= 15 * 60]);
+  const near = fights.filter((f) => f.ratio <= 1.2).map((f) => f.seconds);
+  checks.push(['Knappe Kämpfe dauern etwa 30–90 Sekunden', near.length > 0 && near.every((d) => d >= 20 && d <= 90.2)]);
+  checks.push(['Kein Kampf unter 15 Sekunden', dur.every((d) => d >= 15)]);
+  checks.push(['Vorbereitet gewinnt man meistens', fights.length > 0 && won / fights.length >= 0.75]);
   checks.push(['Zahlen bleiben lesbar (unter einigen Millionen)', RESOURCES.every((r) => s.resources[r] < 5e6)]);
 }
 

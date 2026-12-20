@@ -328,3 +328,20 @@ Was die Vorgabe offenlässt, entscheide ich hier, jeweils mit einem Satz Begrün
 - **Startvorrat Fisch:** Neue Spiele beginnen mit 40 Fisch, damit die ersten Bürger versorgt sind, bis die Fischerhütte steht.
 - **Aktiv gegen nebenbei:** Der Zeitraffer vergleicht eine Stunde aktiv (bauen, ausbauen, Aufträge) mit einer Stunde offline ab demselben Stand nach einem Tag; Ergebnis etwa Faktor 2,7.
 - **Neue Systeme nach und nach:** Aufträge, Forschung und Berater erscheinen erst, wenn sie freigeschaltet sind, und werden einmal in höchstens zwei Sätzen erklärt.
+- **Erstes Banditenlager nach 10 Minuten:** Es ist fest klein (5 Raufbolde, 2 Schützen); Konrad und zwei Speerträger reichen, damit der erste Kampf nach 10–15 Minuten kommt.
+- **Lager in Abständen von 1–2 Stunden:** Höchstens eines je Abwesenheit, und nach der Rückkehr frühestens eine Stunde später das nächste, damit beim Zurückkommen nicht gleich zwei warten; höchstens drei Lager gleichzeitig.
+- **Bremse nur im Spiel:** Jedes Lager bremst die Arbeit um 10 % (höchstens 30 %), offline nie, die Burg nie.
+- **Stärke der Lager:** Sie richtet sich nach Bürgern, Burgstufe, Land und gewonnenen Kämpfen, nicht nach der Zeit; „gut vorbereitet“ heißt etwa 5 % mehr Kampfkraft als das Lager, damit gewinnt man ohne Eingreifen etwa 80 %, mit Fähigkeiten rund 15 Punkte öfter.
+- **Glück im Kampf:** Jede Seite hat eine Tagesform (Moral) und jede Gruppe etwas Glück; gleicher Stand und gleiche Eingriffe ergeben immer denselben Kampf.
+- **Zeitlimit 90 Sekunden:** Danach gewinnt, wer anteilig mehr Truppen übrig hat.
+- **Die Burg behält in Etappe 3 mindestens ein Leben:** Das Ende einer Dynastie kommt erst mit Etappe 4 (Dynastien).
+- **Das Bestiarium liegt vorerst im Spielstand:** In Etappe 4 wandert es in den dauerhaften Teil, der Dynastien überlebt.
+- **Kämpfe werden nicht gespeichert:** Wer die App mitten im Kampf schließt, hat nicht gekämpft; das Lager wartet weiter.
+- **Beute passt ins Lager:** Was nicht mehr hineinpasst, verfällt, wie bei der Produktion.
+- **Nach einer Niederlage bleibt das Lager geschwächt:** Es behält nur seine Überlebenden, mindestens die Hälfte; so wird der zweite Versuch leichter.
+- **Keine Mauerverteidigung:** Da Banditen nie von selbst angreifen, gibt es nur Angriffe auf Lager.
+- **Fähigkeiten hängen an Helden:** Konrad Schildwall, Mira Pfeilhagel, Alma Ansturm; dazu Ansporn, das immer da ist.
+- **Späher in drei Stufen:** Ohne Späherturm sieht man nur die grobe Größe, ab Stufe 1 die Gegner, ab Stufe 2 auch ihre Besonderheit.
+- **Truppen nach Siedlungsstufe:** Speerträger und Bogenschützen kosten Fisch und Holz und gibt es von Anfang an; Schwertkämpfer, Reiter und Katapulte brauchen Waffen oder Rüstung und kommen mit der Stadt.
+- **Ausbildung läuft auch offline:** Kasernen bilden aus, bis ihre Plätze oder das Ziel erreicht sind, und warten, wenn Rohstoffe fehlen.
+- **Zwei neue Reichsaufträge:** „Kaserne bauen“ und „Ein Lager besiegen“ stehen nach dem Steinbruch; alte Spielstände werden passend verschoben.

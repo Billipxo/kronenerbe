@@ -23,6 +23,10 @@ export interface EmpireGoal {
   reward: Cost;
 }
 
+/** Diese Reichsaufträge kamen mit Etappe 3 an dieser Stelle dazu (für die Migration). */
+export const EMPIRE_V3_INSERT_AT = 5;
+export const EMPIRE_V3_INSERTED = 2;
+
 /** Reichsaufträge: führen der Reihe nach durch das Spiel. */
 export const EMPIRE: EmpireGoal[] = [
   { kind: 'build', target: 'woodcutter', amount: 1, reward: { wood: 30, gold: 20 } },
@@ -30,6 +34,8 @@ export const EMPIRE: EmpireGoal[] = [
   { kind: 'build', target: 'farm', amount: 1, reward: { gold: 30 } },
   { kind: 'build', target: 'fisher', amount: 1, reward: { wood: 50, stone: 20 } },
   { kind: 'build', target: 'quarry', amount: 1, reward: { wood: 60, gold: 30 } },
+  { kind: 'build', target: 'barracks', amount: 1, reward: { fish: 40, gold: 40 } },
+  { kind: 'win', amount: 1, reward: { wood: 80, gold: 80 } },
   { kind: 'castle', amount: 2, reward: { gold: 100 } },
   { kind: 'build', target: 'mill', amount: 1, reward: { wheat: 100 } },
   { kind: 'build', target: 'bakery', amount: 1, reward: { gold: 150 } },
@@ -59,12 +65,14 @@ export function metric(s: GameState, kind: EmpireGoal['kind'], target?: string):
     case 'castle': return castleLevel(s);
     case 'settlement': return s.settlement;
     case 'research': return s.research.done.length;
+    case 'win': return s.stats.battlesWon;
+    case 'train': return s.stats.trained;
   }
 }
 
 /** Fortschritt eines Auftrags: [jetzt, Ziel]. */
 export function questProgress(s: GameState, q: Quest | EmpireGoal): [number, number] {
-  const relative = q.kind === 'produce' || q.kind === 'land';
+  const relative = q.kind === 'produce' || q.kind === 'land' || q.kind === 'win' || q.kind === 'train';
   const start = 'start' in q && relative ? q.start : 0;
   return [Math.min(q.amount, metric(s, q.kind, q.target) - start), q.amount];
 }
@@ -107,6 +115,8 @@ function makeQuest(s: GameState): Quest | null {
       return { id: 0, kind: 'level', target: b.type, amount: maxLevel(s, b.type) >= b.level + 1 ? maxLevel(s, b.type) + 1 : b.level + 1, start: 0, reward: reward(1.5) };
     },
     () => ({ id: 0, kind: 'citizens', amount: citizens(s) + 10 + 5 * lvl, start: 0, reward: reward(1.5) }),
+    () => (s.stats.battlesWon > 0 ? { id: 0, kind: 'win', amount: 1, start: s.stats.battlesWon, reward: reward(2) } : null),
+    () => (s.buildings.some((b) => b.type === 'barracks') ? { id: 0, kind: 'train', amount: 10 + 5 * lvl, start: s.stats.trained, reward: reward(1.2) } : null),
   ];
   for (let i = 0; i < 8; i++) {
     const q = pick(options)();

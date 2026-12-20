@@ -1,7 +1,8 @@
 import { generateWorld, START_OFFSET, startBlocks, WORLD_SIZE } from '../game/land';
-import { initialQuests } from '../game/quests';
-import { newGame, SAVE_VERSION } from '../game/sim';
-import { emptyResources, NEEDS, RESOURCES } from '../game/types';
+import { defaultFormation, FIRST_CAMP_AT } from '../game/military';
+import { EMPIRE_V3_INSERT_AT, EMPIRE_V3_INSERTED, initialQuests } from '../game/quests';
+import { militaryStart, newGame, SAVE_VERSION } from '../game/sim';
+import { emptyResources, ENEMY_TYPES, HERO_IDS, NEEDS, RESOURCES, UNIT_TYPES } from '../game/types';
 import type { GameState } from '../game/types';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -25,6 +26,16 @@ export const MIGRATIONS: Record<number, Migration> = {
       tiles: world,
       owned: startBlocks(),
       buildings: (s.buildings ?? []).map((b: any) => ({ ...b, x: b.x + o, y: b.y + o })),
+    };
+  },
+  /** Etappe 3: Truppen und Kämpfe. Zwei neue Reichsaufträge (Kaserne, erster Sieg) schieben sich vor die späteren. */
+  2: (s) => {
+    const empire = num(s.quests?.empire);
+    return {
+      ...s,
+      ...militaryStart(),
+      threat: { nextAt: num(s.simTime) + FIRST_CAMP_AT, counter: 0, offlineSpawned: false },
+      quests: s.quests ? { ...s.quests, empire: empire >= EMPIRE_V3_INSERT_AT ? empire + EMPIRE_V3_INSERTED : empire } : s.quests,
     };
   },
 };
@@ -82,6 +93,7 @@ function repair(s: any, version: number): GameState {
     stats: {
       built: num(s.stats?.built), upgrades: num(s.stats?.upgrades), produced,
       landBought: num(s.stats?.landBought), questsDone: num(s.stats?.questsDone),
+      battlesWon: num(s.stats?.battlesWon), battlesLost: num(s.stats?.battlesLost), trained: num(s.stats?.trained),
     },
     settlement: Math.max(1, Math.min(3, num(s.settlement, 1))),
     happy,
@@ -99,5 +111,39 @@ function repair(s: any, version: number): GameState {
       scribe: { on: !!s.advisors?.scribe?.on },
       timer: num(s.advisors?.timer),
     },
+    ...repairMilitary(s, fresh),
+  };
+}
+
+function repairMilitary(s: any, fresh: GameState) {
+  const army = fresh.army;
+  for (const u of UNIT_TYPES) {
+    const t = s.army?.[u];
+    army[u] = { count: Math.max(0, Math.floor(num(t?.count))), xp: Math.max(0, num(t?.xp)), target: t?.target === null || t?.target === undefined ? null : Math.max(0, num(t.target)) };
+  }
+  const heroes = Array.isArray(s.heroes)
+    ? s.heroes.filter((h: any) => HERO_IDS.includes(h?.id)).map((h: any) => ({
+        id: h.id, level: Math.max(1, num(h.level, 1)), xp: num(h.xp), injuredUntil: num(h.injuredUntil), equip: h.equip && typeof h.equip === 'object' ? h.equip : {},
+      }))
+    : fresh.heroes;
+  const f = defaultFormation();
+  const formation = s.formation?.rows && s.formation?.join ? { rows: { ...f.rows, ...s.formation.rows }, join: { ...f.join, ...s.formation.join } } : f;
+  const bestiary: GameState['bestiary'] = {};
+  for (const e of ENEMY_TYPES) if (s.bestiary?.[e]) bestiary[e] = { seen: num(s.bestiary[e].seen), defeated: num(s.bestiary[e].defeated) };
+  return {
+    army,
+    training: s.training && typeof s.training === 'object' ? s.training : {},
+    heroes: heroes.length ? heroes : fresh.heroes,
+    items: Array.isArray(s.items) ? s.items : [],
+    nextItemId: num(s.nextItemId, 1) || 1,
+    forge: { weapons: num(s.forge?.weapons), armor: num(s.forge?.armor), crafted: num(s.forge?.crafted) },
+    camps: Array.isArray(s.camps) ? s.camps : [],
+    threat: {
+      nextAt: num(s.threat?.nextAt, fresh.threat.nextAt), counter: num(s.threat?.counter), offlineSpawned: !!s.threat?.offlineSpawned,
+    },
+    lives: Math.max(1, Math.min(3, num(s.lives, 3))),
+    formation,
+    formations: Array.isArray(s.formations) ? [0, 1, 2].map((i) => s.formations[i] ?? null) : [null, null, null],
+    bestiary,
   };
 }

@@ -13,7 +13,7 @@ Die vollständige Vorgabe steht in [docs/DESIGN.md](docs/DESIGN.md). Lies sie vo
 
 ## Aufbau
 
-- `src/game/` – reine Spiellogik ohne Darstellung (Simulation, Welt und Land, Forschung, Aufträge, Offline-Nachrechnung). Gebäude-Daten in `buildings.ts`.
+- `src/game/` – reine Spiellogik ohne Darstellung (Simulation, Welt und Land, Forschung, Aufträge, Offline-Nachrechnung). Gebäude-Daten in `buildings.ts`, Truppen, Helden, Schmiede und Lager in `military.ts`, Kampf in `battle.ts`.
 - `src/render/` – Pixel-Grafik aus Code (Palette, Sprites, Insel, Renderer).
 - `src/save/` – Speichern (IndexedDB), Migration, Sicherungscode.
 - `src/ui/` – Oberfläche; alle Spieltexte in `src/ui/texts.ts`.

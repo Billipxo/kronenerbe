@@ -1,6 +1,6 @@
 import type { BuildingType, Cost } from './types';
 
-export type Branch = 'economy' | 'building';
+export type Branch = 'economy' | 'building' | 'military';
 
 export type Effect =
   | { kind: 'prod'; types: BuildingType[]; pct: number }
@@ -8,7 +8,8 @@ export type Effect =
   | { kind: 'storage'; pct: number }
   | { kind: 'cost'; target: 'house' | 'upgrade' | 'land'; pct: number }
   | { kind: 'settlers'; pct: number }
-  | { kind: 'advisor'; id: 'builder' | 'scribe' };
+  | { kind: 'advisor'; id: 'builder' | 'scribe' }
+  | { kind: 'army'; stat: 'atk' | 'hp' | 'train' | 'capacity' | 'cooldown' | 'xp'; pct: number };
 
 export interface ResearchDef {
   id: string;
@@ -39,6 +40,14 @@ export const RESEARCH: ResearchDef[] = [
   { id: 'survey', branch: 'building', cost: { gold: 800, bread: 200 }, time: 60 * MIN, requires: 'wagons', effect: { kind: 'cost', target: 'land', pct: 20 } },
   { id: 'scribes', branch: 'building', cost: { gold: 600, wood: 400 }, time: 45 * MIN, requires: 'wagons', effect: { kind: 'advisor', id: 'scribe' } },
   { id: 'scaffold', branch: 'building', cost: { wood: 1500, stone: 1200, gold: 1000 }, time: 120 * MIN, requires: 'mining', effect: { kind: 'cost', target: 'upgrade', pct: 15 } },
+
+  { id: 'drill', branch: 'military', cost: { wood: 100, gold: 100 }, time: 5 * MIN, effect: { kind: 'army', stat: 'train', pct: 25 } },
+  { id: 'spears', branch: 'military', cost: { wood: 250, stone: 100, gold: 200 }, time: 15 * MIN, requires: 'drill', effect: { kind: 'army', stat: 'atk', pct: 10 } },
+  { id: 'shields', branch: 'military', cost: { wood: 300, stone: 200, gold: 250 }, time: 20 * MIN, requires: 'drill', effect: { kind: 'army', stat: 'hp', pct: 10 } },
+  { id: 'camp', branch: 'military', cost: { wood: 600, stone: 400, gold: 400 }, time: 40 * MIN, requires: 'spears', effect: { kind: 'army', stat: 'capacity', pct: 25 } },
+  { id: 'tactics', branch: 'military', cost: { gold: 800, bread: 200 }, time: 60 * MIN, requires: 'shields', effect: { kind: 'army', stat: 'cooldown', pct: 20 } },
+  { id: 'veterans', branch: 'military', cost: { gold: 1200, bread: 300 }, time: 90 * MIN, requires: 'camp', effect: { kind: 'army', stat: 'xp', pct: 50 } },
+  { id: 'steel', branch: 'military', cost: { iron: 200, gold: 1500 }, time: 120 * MIN, requires: 'tactics', effect: { kind: 'army', stat: 'atk', pct: 15 } },
 ];
 
 export const researchById = (id: string) => RESEARCH.find((r) => r.id === id)!;

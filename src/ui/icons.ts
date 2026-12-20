@@ -15,7 +15,7 @@ function cached(key: string, draw: (p: Px) => void) {
   return cache.get(key)!;
 }
 
-export type IconName = Resource | 'citizens' | 'menu' | 'close' | 'food' | 'crate' | 'scroll' | 'crown' | 'book' | 'advisor' | 'smile' | 'clock' | 'up';
+export type IconName = Resource | 'citizens' | 'menu' | 'close' | 'food' | 'crate' | 'scroll' | 'crown' | 'book' | 'advisor' | 'smile' | 'clock' | 'up' | 'sword' | 'heart' | 'heartEmpty' | 'camp' | 'down';
 
 export function resIcon(r: IconName): string {
   return cached(r, (p) => {
@@ -121,6 +121,30 @@ export function resIcon(r: IconName): string {
       case 'clock':
         p.blob(6, 6, 5, 5, 'pl2');
         p.rect(6, 3, 1, 4, 'outline'); p.rect(6, 6, 3, 1, 'outline');
+        break;
+      case 'sword':
+        p.line([2, 10], [9, 3], 's3');
+        p.line([3, 10], [10, 3], 's2');
+        p.line([2, 7], [5, 10], 'y1');
+        p.rect(1, 10, 2, 2, 't1');
+        break;
+      case 'heart':
+      case 'heartEmpty': {
+        const c = r === 'heart' ? 'r1' : 's1';
+        p.blob(4, 4.5, 2.6, 2.6, c);
+        p.blob(8, 4.5, 2.6, 2.6, c);
+        p.poly([[1.5, 5], [10.5, 5], [6, 10.5]], c);
+        p.set(3, 3, r === 'heart' ? 'r2' : 's2');
+        break;
+      }
+      case 'camp':
+        p.poly([[1, 10], [7, 10], [4, 3]], 'r0');
+        p.poly([[4, 3], [7, 10], [9, 9]], 'r1');
+        p.line([9, 2], [9, 10], 't0');
+        p.rect(10, 2, 2, 2, 'outline');
+        break;
+      case 'down':
+        p.poly([[2, 4], [10, 4], [6, 9]], 'r1');
         break;
       case 'up':
         p.poly([[6, 1], [11, 6], [8, 6], [8, 11], [4, 11], [4, 6], [1, 6]], 'g2');

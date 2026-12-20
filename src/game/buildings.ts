@@ -1,4 +1,4 @@
-import type { BuildingType, CitizenClass, Cost, Need, Resource, Terrain } from './types';
+import type { BuildingType, CitizenClass, Cost, Need, Resource, Terrain, UnitType } from './types';
 
 export interface NeighborBonus {
   /** Bonus für jedes passende Nachbargebäude … */
@@ -11,7 +11,7 @@ export interface NeighborBonus {
   max: number;
 }
 
-export type Category = 'home' | 'raw' | 'craft' | 'service';
+export type Category = 'home' | 'raw' | 'craft' | 'service' | 'military';
 
 export interface BuildingDef {
   type: BuildingType;
@@ -49,6 +49,9 @@ export interface BuildingDef {
   serves?: { need: Need; radius: number };
   /** Vergrößert das Lager um diesen Anteil je Stufe. */
   storage?: number;
+  /** Bildet diese Truppen aus; Platz für so viele Soldaten (Stufe 1, +perLevel je Stufe). */
+  trains?: UnitType[];
+  capacity?: { base: number; perLevel: number };
   /** Freischaltung. */
   unlock?: { craftsmen?: number; settlement?: number };
 }
@@ -161,11 +164,37 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     produces: [{ res: 'weapons', perSec: 0.0125 }, { res: 'armor', perSec: 0.0125 }],
     workers: 3, terrain: land, neighborBonus: [{ type: 'smelter', pct: 20, max: 20 }], noisy: true, unlock: { settlement: 2 },
   },
+  barracks: {
+    type: 'barracks', category: 'military', buildable: true, maxLevel: 5,
+    cost: { wood: 30, stone: 10 }, upgradeCost: { wood: 100, stone: 80, gold: 60 },
+    workers: 2, terrain: land, noisy: true, trains: ['spear', 'sword'], capacity: { base: 12, perLevel: 6 },
+  },
+  range: {
+    type: 'range', category: 'military', buildable: true, maxLevel: 5,
+    cost: { wood: 40, stone: 10 }, upgradeCost: { wood: 120, stone: 60, gold: 60 },
+    workers: 2, terrain: land, trains: ['archer'], capacity: { base: 10, perLevel: 5 },
+  },
+  scout: {
+    type: 'scout', category: 'military', buildable: true, maxLevel: 2,
+    cost: { wood: 40, stone: 20 }, upgradeCost: { wood: 300, stone: 200, gold: 300 },
+    workers: 1, terrain: land,
+  },
+  stable: {
+    type: 'stable', category: 'military', buildable: true, maxLevel: 5,
+    cost: { wood: 250, stone: 150, gold: 150 }, upgradeCost: { wood: 250, stone: 150, gold: 150 },
+    workers: 2, terrain: land, trains: ['rider'], capacity: { base: 6, perLevel: 3 }, unlock: { settlement: 2 },
+  },
+  workshop: {
+    type: 'workshop', category: 'military', buildable: true, maxLevel: 5,
+    cost: { wood: 350, stone: 250, iron: 30, gold: 200 }, upgradeCost: { wood: 300, stone: 250, iron: 20, gold: 200 },
+    workers: 3, terrain: land, noisy: true, trains: ['catapult'], capacity: { base: 2, perLevel: 1 }, unlock: { settlement: 2 },
+  },
 };
 
 /** Reihenfolge im Baumenü. */
 export const BUILD_MENU: BuildingType[] = [
   'house', 'woodcutter', 'farm', 'fisher', 'quarry', 'well', 'mill', 'bakery', 'storehouse', 'guardhouse', 'tavern', 'mine', 'smelter', 'smithy',
+  'barracks', 'range', 'scout', 'stable', 'workshop',
 ];
 
 /** Reihenfolge, in der die Gebäude pro Takt arbeiten: erst Rohstoffe, dann Verarbeitung entlang der Ketten. */

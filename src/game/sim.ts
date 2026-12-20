@@ -6,12 +6,13 @@ import type { BuildingDef } from './buildings';
 import { blockOf, generateWorld, isOwned, landBuyable, landCostBase, landTimeBase, START_OFFSET, startBlocks, WORLD_SIZE } from './land';
 import { CASTLE_POS, NEIGHBORS4, WELL_POS } from './map';
 import { checkQuests, initialQuests } from './quests';
+import { brake, defaultFormation, FIRST_CAMP_AT, newArmy, newHero, trainTroops, unlockHeroes, updateThreat } from './military';
 import { RESEARCH, RESEARCH_CASTLE_LEVEL, researchById } from './research';
 import type { Effect } from './research';
 import { emptyResources, NEEDS, RESOURCES } from './types';
 import type { Building, BuildingType, CitizenClass, Cost, GameState, Need, Resource, ResourceMap, Tile } from './types';
 
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 /** Fester Takt der Simulation im laufenden Spiel (Sekunden). */
 export const TICK = 0.25;
 /** Berater handeln alle so viele Sekunden. */
@@ -36,13 +37,32 @@ export function newGame(seed: number, now: number): GameState {
     createdAt: now,
     seenHints: [],
     settings: { sound: true, music: true },
-    stats: { built: 0, upgrades: 0, produced: emptyResources(), landBought: 0, questsDone: 0 },
+    stats: { built: 0, upgrades: 0, produced: emptyResources(), landBought: 0, questsDone: 0, battlesWon: 0, battlesLost: 0, trained: 0 },
     settlement: 1,
     happy: { food: 1, water: 1, safety: 1, fun: 1 },
     research: { done: [], current: null },
     expedition: null,
     quests: initialQuests(),
     advisors: { builder: { on: false, priority: ['house', 'farm', 'woodcutter', 'mill', 'bakery', 'fisher', 'quarry'] }, scribe: { on: false }, timer: 0 },
+    ...militaryStart(),
+  };
+}
+
+/** Startwerte für Truppen und Kämpfe (auch für die Migration alter Spielstände). */
+export function militaryStart() {
+  return {
+    army: newArmy(),
+    training: {},
+    heroes: [newHero('konrad')],
+    items: [],
+    nextItemId: 1,
+    forge: { weapons: 0, armor: 0, crafted: 0 },
+    camps: [],
+    threat: { nextAt: FIRST_CAMP_AT, counter: 0, offlineSpawned: false },
+    lives: 3,
+    formation: defaultFormation(),
+    formations: [null, null, null],
+    bestiary: {},
   };
 }
 
@@ -212,7 +232,7 @@ function levelFactor(b: Building) {
 }
 
 /** Produktion je Sekunde bei vollem Nachschub, mit allen Boni. */
-export function outputRate(s: GameState, b: Building, res: Resource): number {
+export function outputRate(s: GameState, b: Building, res: Resource, offline = false): number {
   const d = BUILDINGS[b.type];
   const p = d.produces?.find((q) => q.res === res);
   if (!p) return 0;
@@ -221,14 +241,16 @@ export function outputRate(s: GameState, b: Building, res: Resource): number {
   r *= 1 + neighborBonus(s, b.type, b.x, b.y) + researchProd(s, b.type);
   if (d.workers > 0) r *= workRatio(s);
   if (b.type !== 'castle') r *= happyFactor(s);
+  // Wartende Gegnerlager bremsen die Arbeit, aber nie in der Offline-Nachrechnung.
+  if (!offline && b.type !== 'castle') r *= 1 - brake(s);
   return r;
 }
 
-export function inputRate(s: GameState, b: Building, res: Resource): number {
+export function inputRate(s: GameState, b: Building, res: Resource, offline = false): number {
   const d = BUILDINGS[b.type];
   const c = d.consumes?.find((q) => q.res === res);
   if (!c) return 0;
-  return c.perSec * levelFactor(b) * (d.workers > 0 ? workRatio(s) : 1) * happyFactor(s);
+  return c.perSec * levelFactor(b) * (d.workers > 0 ? workRatio(s) : 1) * happyFactor(s) * (offline ? 1 : 1 - brake(s));
 }
 
 /** Steuern eines Hauses (oder der Burg) pro Sekunde. */
@@ -303,7 +325,7 @@ export function canAfford(s: GameState, c: Cost): boolean {
   return RESOURCES.every((k) => (c[k] ?? 0) <= s.resources[k] + 1e-9);
 }
 
-function pay(s: GameState, c: Cost) {
+export function pay(s: GameState, c: Cost) {
   for (const k of RESOURCES) s.resources[k] -= c[k] ?? 0;
 }
 
@@ -419,6 +441,7 @@ export function landProblem(s: GameState, block: number): string | null {
   const r = landBuyable(s, block);
   if (r) return r;
   if (s.expedition) return 'busy';
+  if (s.camps.some((c) => c.block === block)) return 'camp';
   if (!canAfford(s, landCost(s))) return 'money';
   return null;
 }
@@ -483,6 +506,8 @@ export interface StepEvents {
   questsReady?: boolean;
   autoUpgrades?: number;
   autoClaims?: number;
+  camp?: number;
+  hero?: string;
 }
 
 /**
@@ -500,19 +525,21 @@ export function step(s: GameState, dt: number, offline = false, ev: StepEvents =
     if (!d.produces) continue;
     let f = 1;
     for (const c of d.consumes ?? []) {
-      const need = inputRate(s, b, c.res) * dt;
+      const need = inputRate(s, b, c.res, offline) * dt;
       if (need > 0) f = Math.min(f, s.resources[c.res] / need);
     }
     // Volles Lager: nichts mehr herstellen und nichts verbrauchen
     for (const p of d.produces) {
-      const out = outputRate(s, b, p.res) * dt;
+      const out = outputRate(s, b, p.res, offline) * dt;
       if (out > 0) f = Math.min(f, Math.max(0, limit - s.resources[p.res]) / out);
     }
     f = Math.max(0, Math.min(1, f));
     lastRun.set(b.id, f);
-    for (const c of d.consumes ?? []) s.resources[c.res] = Math.max(0, s.resources[c.res] - inputRate(s, b, c.res) * dt * f);
-    for (const p of d.produces) s.resources[p.res] += outputRate(s, b, p.res) * dt * f;
+    for (const c of d.consumes ?? []) s.resources[c.res] = Math.max(0, s.resources[c.res] - inputRate(s, b, c.res, offline) * dt * f);
+    for (const p of d.produces) s.resources[p.res] += outputRate(s, b, p.res, offline) * dt * f;
   }
+  // Ausbildung (läuft auch offline)
+  trainTroops(s, dt);
   // Steuern
   let tax = 0;
   for (const b of s.buildings) tax += taxRate(s, b);
@@ -560,6 +587,9 @@ export function step(s: GameState, dt: number, offline = false, ev: StepEvents =
     s.settlement = prog.level;
     ev.settlement = prog.level;
   }
+  // Helden und Gegnerlager
+  unlockHeroes(s, ev);
+  updateThreat(s, offline, ev);
   // Aufträge
   checkQuests(s, ev);
   // Berater

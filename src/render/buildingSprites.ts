@@ -459,6 +459,142 @@ function smithy(c: Ctx, L: number, frame: number) {
   if (L >= 5) flag(c, P(5, -7, h + 1), frame, 'b1', 'b2');
 }
 
+/** Holzgestell mit Waffen (Speere, Schilde). */
+function rack(c: Ctx, x: number, y: number, n: number) {
+  const { p, P } = c;
+  p.line(P(x, y, 5), P(x + n * 1.6, y, 5), 't0');
+  for (let i = 0; i < n; i++) {
+    p.line(P(x + i * 1.6, y, 0), P(x + i * 1.6 + 0.6, y, 9), 't1');
+    p.set(...P(x + i * 1.6 + 0.6, y, 10), 's3');
+  }
+}
+
+/** Übungspuppe aus Stroh. */
+function dummy(c: Ctx, x: number, y: number) {
+  const { p, P } = c;
+  const [sx, sy] = P(x, y);
+  p.line([sx, sy], [sx, sy - 9], 't1');
+  p.line([sx - 3, sy - 6], [sx + 3, sy - 6], 't1');
+  p.rect(sx - 1, sy - 8, 3, 5, 'y1');
+  p.blob(sx + 0.5, sy - 10, 1.6, 1.6, 'y2');
+}
+
+function barracks(c: Ctx, L: number, frame: number) {
+  house(c, {
+    x0: -7, x1: L >= 3 ? 5 : 3, y0: -7, y1: -1, h: L >= 4 ? 10 : 8, roofH: 6, z0: 0,
+    wallL: L >= 2 ? 's1' : 't2', wallR: L >= 2 ? 's2' : 'e3', timber: L >= 2 ? undefined : 't0',
+    roof: L >= 5 ? ['b0', 'b1', 'b2'] : ['r0', 'r1', 'r2'], windows: 2, chimney: L >= 3,
+  });
+  rack(c, -6, 3, 2 + Math.min(3, L));
+  dummy(c, 4, 4);
+  if (L >= 2) dummy(c, 6, 1);
+  flag(c, c.P(L >= 3 ? 5 : 3, -7, L >= 4 ? 17 : 15), frame, 'b1', 'b2');
+}
+
+/** Zielscheibe auf Strohballen. */
+function target(c: Ctx, x: number, y: number) {
+  const { p, P } = c;
+  const [sx, sy] = P(x, y);
+  p.rect(sx - 3, sy - 3, 6, 3, 'y1');
+  p.blob(sx, sy - 7, 3.2, 3.2, 'pl2');
+  p.blob(sx, sy - 7, 2.2, 2.2, 'r1');
+  p.blob(sx, sy - 7, 1, 1, 'pl2');
+  p.set(sx + 1, sy - 8, 't0');
+}
+
+function range(c: Ctx, L: number) {
+  const { p, P } = c;
+  house(c, {
+    x0: -7, x1: -1, y0: -7, y1: -2, h: 6, roofH: 4,
+    wallL: 't1', wallR: 't2', roof: L >= 3 ? ['r0', 'r1', 'r2'] : ['t0', 't1', 't2'], windows: 0, door: true,
+  });
+  target(c, 4, -4);
+  target(c, 6, 1);
+  if (L >= 2) target(c, 7, 5);
+  // Schusslinie mit Pfeilen
+  for (let i = 0; i < 2 + L; i++) p.line(P(-4 + i * 1.5, 5, 0), P(-4 + i * 1.5, 5, 2), 't0');
+  if (L >= 4) { p.line(P(-6, 3, 0), P(-6, 3, 7), 't1'); p.line(P(-6, 3, 7), P(-3, 3, 7), 't1'); }
+}
+
+function scout(c: Ctx, L: number, frame: number) {
+  const { p, P } = c;
+  const h = L >= 2 ? 22 : 16;
+  // Holzturm auf vier Pfosten
+  for (const [x, y] of [[-3, -3], [3, -3], [3, 3], [-3, 3]] as Pt[]) p.line(P(x, y, 0), P(x * 0.8, y * 0.8, h), 't1');
+  p.line(P(-3, 3, 4), P(3, 3, h - 4), 't0');
+  p.line(P(3, 3, 4), P(3, -3, h - 4), 't0');
+  box(c, -4, 4, -4, 4, h, 2, 't1', 't2', 't2');
+  // Geländer und Dach
+  for (const [x, y] of [[-4, 4], [4, 4], [4, -4]] as Pt[]) p.line(P(x, y, h + 2), P(x, y, h + 5), 't1');
+  p.line(P(-4, 4, h + 5), P(4, 4, h + 5), 't0');
+  p.line(P(4, 4, h + 5), P(4, -4, h + 5), 't0');
+  p.poly([P(-5, 0, h + 6), P(0, -5, h + 6), P(0, 0, h + 11)], L >= 2 ? 'r0' : 't0');
+  p.poly([P(-5, 0, h + 6), P(0, 5, h + 6), P(0, 0, h + 11)], L >= 2 ? 'r1' : 't1');
+  p.poly([P(0, 5, h + 6), P(5, 0, h + 6), P(0, 0, h + 11)], L >= 2 ? 'r2' : 't2');
+  // Leiter
+  p.line(P(5, 2, 0), P(4, 2, h), 't2');
+  p.line(P(5, 4, 0), P(4, 4, h), 't2');
+  // Späher mit Fernrohr
+  const [sx, sy] = P(1, 4, h + 2);
+  p.rect(sx, sy - 4, 2, 3, 'b1');
+  p.set(sx, sy - 5, 'pl1');
+  p.set(sx + 2, sy - 4 - (frame % 2), 'y1');
+  if (L >= 2) flag(c, P(0, 0, h + 11), frame, 'b1', 'b2');
+}
+
+/** Kleines Pferd von der Seite (für Stall und Lager). */
+function horse(c: Ctx, x: number, y: number, col: Col, mane: Col) {
+  const { p, P } = c;
+  const [sx, sy] = P(x, y);
+  p.rect(sx - 3, sy - 5, 7, 3, col);
+  p.rect(sx + 3, sy - 8, 2, 4, col);
+  p.rect(sx + 4, sy - 8, 2, 2, col);
+  p.set(sx + 3, sy - 9, mane); p.set(sx + 3, sy - 8, mane);
+  p.set(sx - 4, sy - 5, mane); p.set(sx - 4, sy - 4, mane);
+  for (const lx of [sx - 3, sx - 1, sx + 1, sx + 3]) p.rect(lx, sy - 2, 1, 2, col);
+}
+
+function stable(c: Ctx, L: number) {
+  house(c, {
+    x0: -7, x1: L >= 3 ? 4 : 2, y0: -7, y1: -1, h: 8, roofH: 6,
+    wallL: 'a0', wallR: 'e2', timber: 'pl1', roof: L >= 4 ? ['s0', 's1', 's2'] : ['t0', 't1', 't2'], windows: 0, door: true,
+  });
+  const { p, P } = c;
+  // Koppel
+  for (let i = 0; i <= 3; i++) p.line(P(-6 + i * 4, 6, 0), P(-6 + i * 4, 6, 3), 't1');
+  p.line(P(-6, 6, 3), P(6, 6, 3), 't2');
+  p.line(P(6, 6, 0), P(6, 1, 0), 't1');
+  horse(c, 0, 3, 'e2', 't0');
+  if (L >= 2) horse(c, 5, -2, 'pl1', 's1');
+  if (L >= 3) { const [hx, hy] = P(-5, 2); p.rect(hx - 2, hy - 3, 5, 3, 'y1'); }
+}
+
+/** Katapult von der Seite (für Werkstatt). */
+function catapultModel(c: Ctx, x: number, y: number) {
+  const { p, P } = c;
+  const [sx, sy] = P(x, y);
+  p.rect(sx - 6, sy - 3, 12, 2, 't1');
+  p.blob(sx - 4, sy - 1, 1.6, 1.6, 't0');
+  p.blob(sx + 4, sy - 1, 1.6, 1.6, 't0');
+  p.line([sx - 2, sy - 3], [sx + 1, sy - 9], 't1');
+  p.line([sx + 2, sy - 3], [sx + 1, sy - 9], 't1');
+  p.line([sx + 1, sy - 6], [sx - 6, sy - 11], 't2');
+  p.blob(sx - 6, sy - 11, 1.3, 1.3, 's1');
+}
+
+function workshop(c: Ctx, L: number) {
+  const { p, P } = c;
+  const h = 8;
+  for (const [x, y] of [[-7, 2], [2, 2], [2, -7]] as Pt[]) p.line(P(x, y, 0), P(x, y, h), 't1');
+  p.poly([P(-8, -8, h), P(3, -8, h), P(3, 3, h), P(-8, 3, h)], 't1');
+  p.poly([P(-8, 3, h), P(3, 3, h), P(3, 3, h + 1.5), P(-8, 3, h + 1.5)], L >= 3 ? 'r1' : 't2');
+  p.poly([P(3, 3, h), P(3, -8, h), P(3, -8, h + 1.5), P(3, 3, h + 1.5)], L >= 3 ? 'r2' : 'e3');
+  catapultModel(c, -2, -2);
+  logs(c, 3, 5, 3 + L);
+  if (L >= 2) stones(c, -6, 5, 2);
+  if (L >= 4) catapultModel(c, 5, 0);
+}
+
 function draw(type: BuildingType, level: number, frame: number, c: Ctx) {
   const L = level;
   switch (type) {
@@ -555,6 +691,21 @@ function draw(type: BuildingType, level: number, frame: number, c: Ctx) {
     case 'smithy':
       smithy(c, L, frame);
       break;
+    case 'barracks':
+      barracks(c, L, frame);
+      break;
+    case 'range':
+      range(c, L);
+      break;
+    case 'scout':
+      scout(c, L, frame);
+      break;
+    case 'stable':
+      stable(c, L);
+      break;
+    case 'workshop':
+      workshop(c, L);
+      break;
     case 'fisher': {
       house(c, {
         x0: -6, x1: L >= 3 ? 2 : 1, y0: -6, y1: L >= 3 ? 1 : 0, h: L >= 4 ? 8 : 6, roofH: 5,
@@ -586,11 +737,11 @@ function draw(type: BuildingType, level: number, frame: number, c: Ctx) {
   }
 }
 
-const FRAMES: Partial<Record<BuildingType, number>> = { castle: 3, farm: 4, house: 3, mill: 4, smelter: 3, smithy: 3, guardhouse: 3 };
+const FRAMES: Partial<Record<BuildingType, number>> = { castle: 3, farm: 4, house: 3, mill: 4, smelter: 3, smithy: 3, guardhouse: 3, barracks: 3, scout: 3 };
 
 export function buildingSprite(type: BuildingType, level: number): BuildingSprite {
   const W = 44;
-  const H = type === 'castle' ? 76 : 52;
+  const H = type === 'castle' ? 76 : type === 'scout' ? 64 : 52;
   const cx = 22, cy = H - 10;
   const smoke: Pt[] = [];
   const n = FRAMES[type] ?? 1;
@@ -599,6 +750,45 @@ export function buildingSprite(type: BuildingType, level: number): BuildingSprit
     const p = new Px(W, H);
     const c: Ctx = { p, P: isoP(cx, cy), smoke: f === 0 ? smoke : [], cx, cy };
     draw(type, level, f, c);
+    frames.push(p.outline().c);
+  }
+  return { frames, ax: cx, ay: cy, smoke };
+}
+
+/** Banditenlager an der Grenze: Zelte, Lagerfeuer, Fahne. Bild 0–2 für Feuer und Fahne. */
+export function campSprite(): BuildingSprite {
+  const W = 44, H = 52, cx = 22, cy = H - 10;
+  const smoke: Pt[] = [];
+  const frames: HTMLCanvasElement[] = [];
+  for (let f = 0; f < 3; f++) {
+    const p = new Px(W, H);
+    const P = isoP(cx, cy);
+    const c: Ctx = { p, P, smoke: f === 0 ? smoke : [], cx, cy };
+    // Palisade hinten
+    for (let i = 0; i < 7; i++) {
+      const [sx, sy] = P(-7 + i * 2, -7);
+      p.rect(sx, sy - 7, 2, 7, i % 2 ? 't1' : 't2');
+      p.set(sx, sy - 8, 't2');
+    }
+    // Zelte
+    const tent = (x: number, y: number, a: Col, b: Col) => {
+      p.poly([P(x - 4, y + 3), P(x + 3, y + 3), P(x, y, 9)], a);
+      p.poly([P(x + 3, y + 3), P(x + 3, y - 4), P(x, y, 9)], b);
+      const [dx, dy] = P(x - 0.5, y + 3);
+      p.rect(dx - 1, dy - 4, 2, 4, 'outline');
+    };
+    tent(-3, -2, 'r0', 'r1');
+    tent(4, -5, 'e1', 'e2');
+    // Lagerfeuer
+    const [fx, fy] = P(3, 4);
+    p.rect(fx - 3, fy - 1, 6, 1, 't0');
+    p.set(fx - 1, fy - 2 - (f % 2), 'a1'); p.set(fx, fy - 3 - ((f + 1) % 2), 'a2'); p.set(fx + 1, fy - 2, 'a1');
+    p.set(fx, fy - 2, 'y2');
+    c.smoke.push([fx - cx, fy - 4 - cy]);
+    // Fahne der Banditen
+    flag(c, P(-6, 4, 2), f, 'outline', 'r1');
+    // Kiste mit Beute
+    crate(c, -5, 6);
     frames.push(p.outline().c);
   }
   return { frames, ax: cx, ay: cy, smoke };

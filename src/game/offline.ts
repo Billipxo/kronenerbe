@@ -1,6 +1,7 @@
 import { cap, step } from './sim';
 import type { StepEvents } from './sim';
 import { RESOURCES, emptyResources } from './types';
+import { CAMP_INTERVAL } from './military';
 import type { GameState, ResourceMap } from './types';
 
 export const MAX_OFFLINE_SECONDS = 24 * 3600;
@@ -22,6 +23,10 @@ export interface OfflineReport {
   autoUpgrades: number;
   autoClaims: number;
   questsReady: boolean;
+  /** Neues Gegnerlager während der Abwesenheit. */
+  camp: boolean;
+  trained: number;
+  hero?: string;
 }
 
 /**
@@ -33,10 +38,13 @@ export function catchUp(s: GameState, now: number, maxSeconds = MAX_OFFLINE_SECO
   const away = Number.isFinite(raw) && raw > 0 ? raw : 0;
   const total = Math.min(away, maxSeconds);
   const start = { ...s.resources };
+  const trained = s.stats.trained;
   const rep: OfflineReport = {
     awaySeconds: away, simulatedSeconds: total, gained: emptyResources(), hitCap: false,
-    research: [], land: 0, autoUpgrades: 0, autoClaims: 0, questsReady: false,
+    research: [], land: 0, autoUpgrades: 0, autoClaims: 0, questsReady: false, camp: false, trained: 0,
   };
+  // Während einer Abwesenheit kommt höchstens ein neues Gegnerlager.
+  s.threat.offlineSpawned = false;
   let left = total;
   while (left > 1e-6) {
     const dt = Math.min(OFFLINE_STEP, left);
@@ -48,10 +56,15 @@ export function catchUp(s: GameState, now: number, maxSeconds = MAX_OFFLINE_SECO
     rep.autoUpgrades += ev.autoUpgrades ?? 0;
     rep.autoClaims += ev.autoClaims ?? 0;
     if (ev.questsReady) rep.questsReady = true;
+    if (ev.camp) rep.camp = true;
+    if (ev.hero) rep.hero = ev.hero;
     left -= dt;
   }
+  // Kam unterwegs ein Lager, folgt das nächste frühestens eine Stunde nach der Rückkehr.
+  if (rep.camp) s.threat.nextAt = Math.max(s.threat.nextAt, s.simTime + CAMP_INTERVAL[0]);
   if (Number.isFinite(now)) s.lastSeen = now;
   for (const k of RESOURCES) rep.gained[k] = s.resources[k] - start[k];
+  rep.trained = s.stats.trained - trained;
   rep.hitCap = RESOURCES.some((k) => rep.gained[k] > 0 && s.resources[k] >= cap(s) - 1e-6);
   return rep;
 }

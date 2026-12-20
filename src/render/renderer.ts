@@ -3,7 +3,7 @@ import { BLOCK, blockXY, isOwned } from '../game/land';
 import { tileAt } from '../game/sim';
 import type { BuildingType, GameState } from '../game/types';
 import type { BuildingSprite } from './buildingSprites';
-import { buildingSprite } from './buildingSprites';
+import { buildingSprite, campSprite } from './buildingSprites';
 import type { Decor, Ground } from './island';
 import { buildDecor, buildGhost, buildGround, Flora, local, ownedBounds, tileTop, worldToTile } from './island';
 import { PAL } from './palette';
@@ -31,10 +31,14 @@ export class Renderer {
   expeditionBlock: number | null = null;
   /** Felder, die beim Platzieren einen Bonus geben (grün) oder nehmen (rot). */
   bonusTiles: { x: number; y: number; good: boolean }[] = [];
+  /** Gewähltes Gegnerlager. */
+  selectedCamp: number | null = null;
+  private camps: { id: number; x: number; y: number }[] = [];
   /** Umkreis eines Versorgungsgebäudes. */
   radius: { x: number; y: number; r: number } | null = null;
   private decor: Decor[] = [];
   private spriteCache = new Map<string, BuildingSprite>();
+  private campSp: BuildingSprite | null = null;
   private smoke: Smoke[] = [];
   private smokeTimer = 0;
   private clouds: { c: HTMLCanvasElement; x: number; y: number; speed: number }[] = [];
@@ -54,6 +58,10 @@ export class Renderer {
       this.spriteCache.set(k, s);
     }
     return s;
+  }
+
+  campSprite(): BuildingSprite {
+    return (this.campSp ??= campSprite());
   }
 
   /** Neu aufbauen, wenn sich Karte oder Gebäude geändert haben. */
@@ -161,6 +169,7 @@ export class Renderer {
     ctx.globalAlpha = 0.42;
     ctx.drawImage(this.ghostLayer.canvas, this.ghostLayer.ox, this.ghostLayer.oy);
     ctx.globalAlpha = 1;
+    this.camps = s.camps;
     this.drawBlockMarks(t);
     this.drawWater(s, t);
     this.drawWaterfalls(t);
@@ -187,6 +196,15 @@ export class Renderer {
         frame = Math.min(3, Math.floor(cyc));
       } else if (sp.frames.length > 1) frame = Math.floor(t * 4 + b.id) % sp.frames.length;
       items.push({ y: wy + 0.1, draw: () => ctx.drawImage(sp.frames[frame], wx - sp.ax, wy - sp.ay) });
+    }
+    if (s.camps.length) {
+      this.campSp ??= campSprite();
+      const sp = this.campSp;
+      for (const c of s.camps) {
+        const [wx, wy] = local(c.x, c.y, 0, 0);
+        const frame = Math.floor(t * 4 + c.id) % sp.frames.length;
+        items.push({ y: wy + 0.1, draw: () => ctx.drawImage(sp.frames[frame], wx - sp.ax, wy - sp.ay) });
+      }
     }
     const gh = this.ghost;
     if (gh) {
@@ -242,6 +260,7 @@ export class Renderer {
       for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) this.diamond(x + dx, y + dy, PAL.b2, 0.2);
     }
     for (const b of this.bonusTiles) this.diamond(b.x, b.y, b.good ? PAL.g3 : PAL.r2, 0.35 + 0.1 * Math.sin(t * 5));
+    for (const c of this.camps) this.diamond(c.x, c.y, PAL.r1, c.id === this.selectedCamp ? 0.5 + 0.2 * Math.sin(t * 6) : 0.25 + 0.1 * Math.sin(t * 2));
   }
 
   private drawWater(s: GameState, t: number) {
@@ -340,6 +359,11 @@ export class Renderer {
         const [wx, wy] = local(b.x, b.y, 0, 0);
         for (const [dx, dy] of sp.smoke) this.smoke.push({ x: wx + dx, y: wy + dy, age: 0, life: 2.5 + Math.random(), drift: 2 + Math.random() * 2 });
       }
+      if (this.campSp)
+        for (const c of s.camps) {
+          const [wx, wy] = local(c.x, c.y, 0, 0);
+          for (const [dx, dy] of this.campSp.smoke) this.smoke.push({ x: wx + dx, y: wy + dy, age: 0, life: 2 + Math.random(), drift: 2 + Math.random() * 2 });
+        }
     }
     for (const p of this.smoke) {
       p.age += dt;

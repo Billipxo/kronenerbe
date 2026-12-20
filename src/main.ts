@@ -150,6 +150,8 @@ async function main() {
     if (ev.land !== undefined) msgs.push(T.land.arrived);
     if (ev.settlement) msgs.push(T.settlementUp(T.settlement[ev.settlement]));
     if (ev.autoUpgrades) msgs.push(T.away.upgrades(ev.autoUpgrades));
+    if (ev.camp) msgs.push(T.away.camp);
+    if (ev.hero) msgs.push(T.away.hero(T.heroes[ev.hero as 'konrad'].name));
     const ready = !!ev.questsReady;
     if (ready && !questsWereReady) msgs.push(T.quests.ready);
     questsWereReady = ready;
@@ -180,6 +182,13 @@ async function main() {
         state.lastSeen += TICK * 1000;
       }
       announce(ev);
+    }
+    if (ui.battleOpen) {
+      if (now - lastUi > 1000) {
+        ui.render();
+        lastUi = now;
+      }
+      return;
     }
     const active = now - lastInput < ACTIVE_MS;
     if (!active && now - lastDraw < IDLE_FRAME_MS) return;

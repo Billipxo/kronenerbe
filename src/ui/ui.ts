@@ -10,9 +10,14 @@ import {
   sendSettlers, settlementProgress, startResearch, taxRate, tileAt, upgrade, upgradeCost, upgradeProblem, workersNeeded, workRatio,
 } from '../game/sim';
 import { NEEDS, RESOURCES } from '../game/types';
-import type { Building, BuildingType, Cost, GameState, Quest, Resource } from '../game/types';
+import type { Building, BuildingType, Cost, GameState, HeroId, ItemSlot, Quest, Resource } from '../game/types';
 import type { OfflineReport } from '../game/offline';
 import type { Renderer } from '../render/renderer';
+import { createBattle } from '../game/battle';
+import { brake, scoutLevel, smithyLevel, totalSoldiers } from '../game/military';
+import { armyAction, armyModalHtml, campHtml, forgeHtml, livesHtml, trainingHtml } from './armyUi';
+import type { ArmyTab } from './armyUi';
+import { BattleView } from './battleView';
 import { img, resIcon } from './icons';
 import { duration, fmt, fmtRate, T } from './texts';
 
@@ -39,7 +44,8 @@ type Sheet =
   | { kind: 'none' }
   | { kind: 'tile'; x: number; y: number; choosing: BuildingType | null }
   | { kind: 'building'; id: number }
-  | { kind: 'land'; block: number };
+  | { kind: 'land'; block: number }
+  | { kind: 'camp'; id: number };
 
 const bar = (v: number, cls = '') => `<span class="bar ${cls}"><i style="width:${Math.round(Math.max(0, Math.min(1, v)) * 100)}%"></i></span>`;
 
@@ -71,6 +77,7 @@ export class Ui {
       else if (t === 'realm') this.openRealm();
       else if (t === 'research') this.openResearch();
       else if (t === 'advisors') this.openAdvisors();
+      else if (t === 'army') this.openArmy();
     });
   }
 
@@ -84,6 +91,14 @@ export class Ui {
     const s = this.s;
     if (!isOwned(s, x, y)) {
       const block = blockOf(x, y);
+      const camp = s.camps.find((c) => c.block === block);
+      if (camp) {
+        this.sheet = { kind: 'camp', id: camp.id };
+        this.syncSelection();
+        this.render(true);
+        if (!scoutLevel(s) && this.act.markHint('scout')) this.hint(T.hints.scout);
+        return;
+      }
       const st = landBuyable(s, block);
       if (st === 'far') return this.clearSelection();
       this.sheet = { kind: 'land', block };
@@ -111,6 +126,7 @@ export class Ui {
     r.selectedBlock = null;
     r.bonusTiles = [];
     r.radius = null;
+    r.selectedCamp = sh.kind === 'camp' ? sh.id : null;
     if (sh.kind === 'tile') {
       r.selected = { x: sh.x, y: sh.y };
       if (sh.choosing) {
@@ -227,6 +243,8 @@ export class Ui {
     const items = [btn('quests', resIcon('scroll'), T.toolbar.quests, ready), btn('realm', resIcon('crown'), T.toolbar.realm)];
     if (researchAvailable(s)) items.push(btn('research', resIcon('book'), T.toolbar.research));
     if (hasAdvisor(s, 'builder') || hasAdvisor(s, 'scribe')) items.push(btn('advisors', resIcon('advisor'), T.toolbar.advisors));
+    if (s.camps.length || totalSoldiers(s) > 0 || s.buildings.some((b) => BUILDINGS[b.type].trains) || s.stats.battlesWon + s.stats.battlesLost > 0)
+      items.push(btn('army', resIcon('sword'), T.toolbar.army));
     const html = items.join('');
     if (html !== this.toolEl.dataset.h) {
       this.toolEl.innerHTML = html;
@@ -243,6 +261,7 @@ export class Ui {
       parts.push(`${img(resIcon('book'))} ${T.research.names[s.research.current.id]}: ${duration(left)}`);
     }
     if (s.expedition) parts.push(`${img(resIcon('citizens'))} ${T.land.underway(duration(s.expedition.endsAt - s.simTime))}`);
+    if (s.camps.length) parts.push(`<span class="bad">${img(resIcon('camp'))} ${T.camp.brake(Math.round(brake(s) * 100))}</span>`);
     const html = parts.map((p) => `<div>${p}</div>`).join('');
     if (html !== this.statusEl.dataset.h) {
       this.statusEl.innerHTML = html;
@@ -270,6 +289,10 @@ export class Ui {
     let html = '';
     if (sh.kind === 'tile') html = this.tileHtml(s, sh);
     else if (sh.kind === 'land') html = this.landHtml(s, sh.block);
+    else if (sh.kind === 'camp') {
+      const c = s.camps.find((q) => q.id === sh.id);
+      html = c ? `${this.header(T.camp.title, '', `<img class="thumb" src="${thumbUrl(this.r.campSprite().frames[0], 'camp')}" alt="">`)}${campHtml(s, c)}` : '';
+    }
     else if (sh.kind === 'building') {
       const b = s.buildings.find((q) => q.id === sh.id);
       html = b ? this.buildingHtml(s, b) : '';
@@ -400,7 +423,7 @@ export class Ui {
         }).join('')}<li class="${s.happy.food >= 0.8 ? 'good' : 'bad'}">${s.happy.food >= 0.8 ? '✓' : '✗'} ${T.needs.food}</li></ul>`);
       }
     }
-    if (b.type === 'castle') lines.push(`<p>${T.storage(fmt(cap(s)))}</p>`);
+    if (b.type === 'castle') lines.push(`<p>${T.storage(fmt(cap(s)))}</p><p>${livesHtml(s)} ${T.army.lives(s.lives)}</p><p class="muted small">${T.army.livesInfo}</p>`);
     if (d.serves) lines.push(`<p>${T.serves(T.needs[d.serves.need], d.serves.radius)}</p>`);
     if (d.workers) {
       const need = workersNeeded(s), have = Math.min(need, citizens(s));
@@ -420,11 +443,20 @@ export class Ui {
       }
     }
     const sub = d.maxLevel > 1 ? T.level(b.level, Math.min(d.maxLevel, levelLimit(s, b) + (b.type === 'castle' ? 0 : 0)) === d.maxLevel ? d.maxLevel : d.maxLevel) : '';
+    const extra = trainingHtml(s, b) + (b.type === 'smithy' ? forgeHtml(s) : '');
     return `${this.header(T.building[b.type], sub, this.thumb(b.type, b.level))}
-      <div class="body"><p class="muted">${T.buildingInfo[b.type]}</p>${lines.join('')}${action}</div>`;
+      <div class="body"><p class="muted">${T.buildingInfo[b.type]}</p>${lines.join('')}${action}${extra}</div>`;
   }
 
   private onSheetClick(e: Event) {
+    const m = (e.target as HTMLElement).closest('[data-m]') as HTMLElement | null;
+    if (m && !(m as HTMLButtonElement).disabled) {
+      const msg = armyAction(this.s, m, this.armySel);
+      if (msg) this.toast(msg);
+      this.act.changed();
+      this.render(true);
+      return;
+    }
     const el = (e.target as HTMLElement).closest('[data-act]') as HTMLElement | null;
     if (!el || (el as HTMLButtonElement).disabled) return;
     const sh = this.sheet;
@@ -470,6 +502,12 @@ export class Ui {
           this.maybeHints();
         }
         break;
+      case 'attack':
+        if (sh.kind === 'camp') this.startBattle(sh.id);
+        break;
+      case 'formation':
+        this.openArmy('formation');
+        break;
       case 'settle':
         if (sh.kind === 'land' && sendSettlers(s, sh.block).ok) {
           this.toast(T.land.sent);
@@ -500,6 +538,10 @@ export class Ui {
     if (activeNeeds(s).includes('safety') && show('safety', T.hints.safety)) return;
     if (activeNeeds(s).includes('fun') && show('fun', T.hints.fun)) return;
     if ((hasAdvisor(s, 'builder') || hasAdvisor(s, 'scribe')) && show('advisor', T.hints.advisor)) return;
+    if (s.camps.length && show('camp', T.hints.camp)) return;
+    if (totalSoldiers(s) > 0 && show('army', T.hints.army)) return;
+    if (s.heroes.length > 1 && show('hero', T.hints.hero)) return;
+    if (smithyLevel(s) && show('forge', T.hints.forge)) return;
   }
 
   /* ---------- Fenster ---------- */
@@ -542,6 +584,11 @@ export class Ui {
       if (t && !(t as HTMLButtonElement).disabled) {
         onClick(t);
         this.render();
+        if (this.live) {
+          const html = this.live.fn();
+          this.live.el.innerHTML = html;
+          this.live.last = html;
+        }
       }
     });
   }
@@ -561,6 +608,9 @@ export class Ui {
     if (rep.autoUpgrades) extra.push(T.away.upgrades(rep.autoUpgrades));
     if (rep.autoClaims) extra.push(T.away.claims(rep.autoClaims));
     if (rep.questsReady) extra.push(T.away.quests);
+    if (rep.trained) extra.push(T.away.trained(rep.trained));
+    if (rep.hero) extra.push(T.away.hero(T.heroes[rep.hero as HeroId].name));
+    if (rep.camp) extra.push(T.away.camp);
     const capped = rep.awaySeconds > rep.simulatedSeconds ? `<p class="muted">${T.away.capped(duration(rep.simulatedSeconds))}</p>` : '';
     this.modal(`<h2>${T.away.title}</h2><p>${T.away.time(duration(rep.awaySeconds))}</p>
       ${lines ? `<ul class="gains">${lines}</ul>` : `<p>${T.away.nothing}</p>`}
@@ -594,6 +644,8 @@ export class Ui {
       case 'castle': return t.castle(q.amount);
       case 'settlement': return t.settlement(q.amount);
       case 'research': return t.research(q.amount);
+      case 'win': return t.win(q.amount);
+      case 'train': return t.train(q.amount);
     }
   }
 
@@ -703,6 +755,37 @@ export class Ui {
       }
       this.act.changed();
     });
+  }
+
+  private armySel: { hero: HeroId | null; slot: ItemSlot | null; tab: ArmyTab } = { hero: null, slot: null, tab: 'troops' };
+
+  openArmy(tab?: ArmyTab) {
+    if (tab) this.armySel.tab = tab;
+    this.liveModal(T.army.title, () => armyModalHtml(this.s, this.armySel.tab, this.armySel), (el) => {
+      const msg = armyAction(this.s, el, this.armySel);
+      if (msg) this.toast(msg);
+      this.act.changed();
+    });
+  }
+
+  battleOpen = false;
+
+  startBattle(campId: number) {
+    const s = this.s;
+    const camp = s.camps.find((c) => c.id === campId);
+    if (!camp) return;
+    const b = createBattle(s, camp);
+    this.clearSelection();
+    this.battleOpen = true;
+    document.body.classList.add('in-battle');
+    new BattleView(s, b, () => {
+      this.battleOpen = false;
+      document.body.classList.remove('in-battle');
+      this.act.changed();
+      this.render(true);
+      this.maybeHints();
+    });
+    if (this.act.markHint('battle')) setTimeout(() => this.hint(T.hints.battle), 50);
   }
 
   async openMenu() {

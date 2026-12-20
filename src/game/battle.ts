@@ -1,0 +1,312 @@
+/**
+ * Kampfsimulation: zwei Armeen in vorderer und hinterer Reihe kämpfen nach festen Regeln von selbst.
+ * Aktiv lassen sich Fähigkeiten auslösen. Dieselbe Logik läuft in der Kampfansicht, bei
+ * „Sofort auflösen“, in den Tests und im Zeitraffer.
+ */
+import {
+  ABILITIES, ENEMIES, HEROES, INJURY_TIME, UNITS, armyPct, campPower, counter, giveHeroXp, heroReady, heroStats, makeItem, unitStats,
+} from './military';
+import type { AbilityId, UnitClass } from './military';
+import { hash, mulberry32 } from './rng';
+import { cap } from './sim';
+import { RESOURCES, UNIT_TYPES } from './types';
+import type { ArmyKey, Camp, Cost, EnemyType, Formation, GameState, HeroId, Item, Row, UnitType } from './types';
+
+export const BATTLE_DT = 0.1;
+export const BATTLE_MAX = 90;
+export const MORALE = [0.65, 1.35];
+/** Wirkung der Fähigkeiten. */
+export const SHIELD = 0.65, CHARGE = 1.35, RALLY = 1.35;
+/** Schadensskala: bestimmt, wie lange Kämpfe dauern. */
+export const DMG_SCALE = 0.065;
+
+export interface BGroup {
+  id: number;
+  side: 0 | 1;
+  key: string;
+  kind: 'unit' | 'enemy' | 'hero';
+  cls: UnitClass;
+  ranged: boolean;
+  big: boolean;
+  row: Row;
+  hpPer: number;
+  pool: number;
+  maxPool: number;
+  atk: number;
+  /** Tagesform der Gruppe (0,8 bis 1,2): sorgt für etwas Zufall im Ausgang. */
+  luck: number;
+  startCount: number;
+  target: number;
+  /** Für die Darstellung: wann zuletzt getroffen bzw. angegriffen. */
+  hitAt: number;
+  shotAt: number;
+}
+
+export interface Fx {
+  kind: 'arrow' | 'stone' | 'volley';
+  from: number;
+  to: number;
+  at: number;
+}
+
+export interface Battle {
+  campId: number;
+  t: number;
+  groups: BGroup[];
+  abilities: { id: AbilityId; readyAt: number }[];
+  until: Partial<Record<AbilityId, number>>;
+  trait: Camp['trait'];
+  used: number;
+  result: null | 'win' | 'loss';
+  fx: Fx[];
+  rnd: () => number;
+  archersAtStart: number;
+  cdFactor: number;
+  /** Kriegsglück je Seite: macht den Ausgang nicht ganz vorhersehbar. */
+  morale: [number, number];
+}
+
+export const groupCount = (g: BGroup) => (g.pool <= 1e-6 ? 0 : Math.ceil(g.pool / g.hpPer - 1e-9));
+const alive = (g: BGroup) => g.pool > 1e-6;
+
+export function createBattle(s: GameState, camp: Camp, f: Formation = s.formation): Battle {
+  const seed = hash(s.seed, camp.id, s.stats.battlesWon + s.stats.battlesLost, 31);
+  const rnd = mulberry32(seed);
+  const groups: BGroup[] = [];
+  const luck = () => 0.8 + rnd() * 0.4;
+  const joining = (k: ArmyKey) => f.join[k];
+  const add = (g: Omit<BGroup, 'id' | 'pool' | 'maxPool' | 'startCount' | 'target' | 'hitAt' | 'shotAt' | 'luck'>, count: number) => {
+    if (count <= 0) return;
+    groups.push({ ...g, id: groups.length, pool: g.hpPer * count, maxPool: g.hpPer * count, startCount: count, target: -1, hitAt: -9, shotAt: -9, luck: luck() });
+  };
+  for (const u of UNIT_TYPES) {
+    if (!f.join[u]) continue;
+    const d = UNITS[u];
+    const st = unitStats(s, u, joining);
+    add({ side: 0, key: u, kind: 'unit', cls: d.cls, ranged: d.ranged, big: false, row: f.rows[u], hpPer: st.hp, atk: st.atk }, s.army[u].count);
+  }
+  for (const h of s.heroes) {
+    if (!f.join[h.id] || !heroReady(s, h)) continue;
+    const d = HEROES[h.id];
+    const st = heroStats(s, h);
+    add({ side: 0, key: h.id, kind: 'hero', cls: d.cls, ranged: d.ranged, big: false, row: f.rows[h.id], hpPer: st.hp, atk: st.atk }, 1);
+  }
+  for (const u of camp.units) {
+    const d = ENEMIES[u.type];
+    add({ side: 1, key: u.type, kind: 'enemy', cls: d.cls, ranged: d.ranged, big: !!d.big, row: d.row, hpPer: d.hp, atk: d.atk }, u.count);
+  }
+  const cdFactor = 1 - armyPct(s, 'cooldown');
+  const abilities: Battle['abilities'] = [];
+  for (const id of ['shieldwall', 'volley', 'charge', 'rally'] as AbilityId[]) {
+    const hero = ABILITIES[id].hero;
+    if (hero && !groups.some((g) => g.key === hero)) continue;
+    abilities.push({ id, readyAt: 4 });
+  }
+  return {
+    campId: camp.id, t: 0, groups, abilities, until: {}, trait: camp.trait, used: 0, result: null, fx: [], rnd,
+    archersAtStart: f.join.archer ? s.army.archer.count : 0, cdFactor,
+    morale: [MORALE[0] + rnd() * (MORALE[1] - MORALE[0]), MORALE[0] + rnd() * (MORALE[1] - MORALE[0])],
+  };
+}
+
+function pickTarget(b: Battle, g: BGroup): BGroup | null {
+  const foes = b.groups.filter((o) => o.side !== g.side && alive(o));
+  if (!foes.length) return null;
+  const front = foes.filter((o) => o.row === 'front');
+  // Nahkämpfer erreichen die hintere Reihe erst, wenn die vordere gefallen ist; Reiter und Fernkämpfer überall.
+  const reach = g.ranged || g.cls === 'cavalry' || !front.length ? foes : front;
+  let best = reach[0];
+  let score = -Infinity;
+  for (const o of reach) {
+    const sc = counter(g, o) * 10 + (o.row === 'front' ? 1 : 0) + o.pool / 1e6;
+    if (sc > score) [best, score] = [o, sc];
+  }
+  return best;
+}
+
+export function abilityReady(b: Battle, id: AbilityId): boolean {
+  const a = b.abilities.find((x) => x.id === id);
+  if (!a || b.result) return false;
+  const hero = ABILITIES[id].hero;
+  if (hero && !b.groups.some((g) => g.key === hero && alive(g))) return false;
+  return b.t >= a.readyAt;
+}
+
+export function useAbility(b: Battle, id: AbilityId): boolean {
+  if (!abilityReady(b, id)) return false;
+  const a = b.abilities.find((x) => x.id === id)!;
+  const def = ABILITIES[id];
+  a.readyAt = b.t + def.cd * b.cdFactor;
+  b.used++;
+  if (id === 'volley') {
+    const mira = b.groups.find((g) => g.key === 'mira')!;
+    const dmg = (25 + 1.5 * b.archersAtStart) * (mira.atk / HEROES.mira.atk) * 1.5;
+    const foes = b.groups.filter((g) => g.side === 1 && alive(g));
+    const total = foes.reduce((x, g) => x + g.pool, 0);
+    for (const g of foes) {
+      g.pool = Math.max(0, g.pool - (dmg * g.pool) / total);
+      g.hitAt = b.t;
+      b.fx.push({ kind: 'volley', from: mira.id, to: g.id, at: b.t });
+    }
+  } else b.until[id] = b.t + def.dur;
+  return true;
+}
+
+const active = (b: Battle, id: AbilityId) => (b.until[id] ?? -1) > b.t;
+
+/** Einen kleinen Schritt weiterrechnen. */
+export function battleTick(b: Battle) {
+  if (b.result) return;
+  const dmg = new Map<BGroup, number>();
+  for (const g of b.groups) {
+    if (!alive(g)) continue;
+    const tgt = pickTarget(b, g);
+    if (!tgt) continue;
+    g.target = tgt.id;
+    let d = groupCount(g) * g.atk * counter(g, tgt) * g.luck * b.morale[g.side] * BATTLE_DT * DMG_SCALE;
+    if (g.side === 0) {
+      if (active(b, 'rally')) d *= RALLY;
+      if (active(b, 'charge') && !g.ranged) d *= CHARGE;
+    } else {
+      if (b.trait === 'warcry') d *= 1.15;
+      if (b.trait === 'ambush' && b.t < 10) d *= 1.4;
+    }
+    if (tgt.side === 0 && active(b, 'shieldwall')) d *= SHIELD;
+    if (tgt.side === 1 && b.trait === 'palisade' && g.cls !== 'siege') d *= 0.75;
+    dmg.set(tgt, (dmg.get(tgt) ?? 0) + d);
+    if (g.ranged && b.t - g.shotAt > 1.1) {
+      g.shotAt = b.t;
+      b.fx.push({ kind: g.cls === 'siege' ? 'stone' : 'arrow', from: g.id, to: tgt.id, at: b.t });
+    }
+  }
+  for (const [g, d] of dmg) {
+    g.pool = Math.max(0, g.pool - d);
+    g.hitAt = b.t;
+  }
+  b.t += BATTLE_DT;
+  if (b.fx.length > 80) b.fx.splice(0, b.fx.length - 80);
+  const own = b.groups.filter((g) => g.side === 0);
+  const foe = b.groups.filter((g) => g.side === 1);
+  if (!foe.some(alive)) b.result = 'win';
+  else if (!own.some(alive)) b.result = 'loss';
+  else if (b.t >= BATTLE_MAX) b.result = sideShare(b, 0) >= sideShare(b, 1) ? 'win' : 'loss';
+}
+
+/** Verbliebener Anteil einer Seite (0..1). */
+export function sideShare(b: Battle, side: 0 | 1): number {
+  const gs = b.groups.filter((g) => g.side === side);
+  const max = gs.reduce((a, g) => a + g.maxPool, 0);
+  return max ? gs.reduce((a, g) => a + g.pool, 0) / max : 0;
+}
+
+export function battleAdvance(b: Battle, seconds: number) {
+  const n = Math.round(seconds / BATTLE_DT);
+  for (let i = 0; i < n && !b.result; i++) battleTick(b);
+}
+
+/** Sofort auflösen: ohne Eingreifen bis zum Ende rechnen. */
+export function resolveInstant(b: Battle) {
+  while (!b.result) battleTick(b);
+}
+
+/** Eingreifen wie ein aufmerksamer Spieler: jede Fähigkeit, sobald sie bereit ist. */
+export function autoAbilities(b: Battle) {
+  for (const a of b.abilities) if (abilityReady(b, a.id)) useAbility(b, a.id);
+}
+
+export interface BattleResult {
+  win: boolean;
+  loot: Cost;
+  stolen: Cost;
+  lost: Partial<Record<UnitType, number>>;
+  killed: Partial<Record<EnemyType, number>>;
+  item: Item | null;
+  heroUps: HeroId[];
+  livesLost: number;
+  seconds: number;
+}
+
+export function lootFor(camp: Camp): Cost {
+  const p = campPower(camp);
+  const c: Cost = { wood: Math.round(p * 1.2), stone: Math.round(p * 0.8), gold: Math.round(p * 1.5), fish: Math.round(p * 0.5) };
+  if (p > 200) c.iron = Math.round(p * 0.08);
+  return c;
+}
+
+/** Beute geben, aber nur bis zur Lagergrenze. */
+function giveCapped(s: GameState, c: Cost): Cost {
+  const limit = cap(s);
+  const got: Cost = {};
+  for (const k of RESOURCES) {
+    const v = c[k] ?? 0;
+    if (!v) continue;
+    const add = Math.max(0, Math.min(v, limit - s.resources[k]));
+    s.resources[k] += add;
+    if (add > 0) got[k] = Math.round(add);
+  }
+  return got;
+}
+
+export const STOLEN_SHARE = 0.15;
+
+/** Ergebnis übernehmen: Verluste, Erfahrung, Beute oder Niederlage. Gebäude werden nie zerstört. */
+export function finishBattle(s: GameState, b: Battle): BattleResult {
+  if (!b.result) resolveInstant(b);
+  const camp = s.camps.find((c) => c.id === b.campId)!;
+  const win = b.result === 'win';
+  const res: BattleResult = { win, loot: {}, stolen: {}, lost: {}, killed: {}, item: null, heroUps: [], livesLost: 0, seconds: Math.round(b.t) };
+  const xpMul = 1 + armyPct(s, 'xp');
+  for (const g of b.groups) {
+    const left = groupCount(g);
+    if (g.kind === 'unit') {
+      const t = s.army[g.key as UnitType];
+      const dead = Math.min(t.count, g.startCount - left);
+      if (dead > 0) res.lost[g.key as UnitType] = dead;
+      t.xp = t.count > 0 ? (t.xp * (t.count - dead)) / t.count : 0;
+      t.count -= dead;
+      t.xp += left * (win ? 1 : 0.4) * xpMul;
+    } else if (g.kind === 'hero') {
+      const h = s.heroes.find((x) => x.id === g.key)!;
+      const lvl = h.level;
+      giveHeroXp(h, (win ? 10 : 4) * xpMul);
+      if (h.level > lvl) res.heroUps.push(h.id);
+      if (!win) h.injuredUntil = s.simTime + INJURY_TIME;
+    } else {
+      const k = g.startCount - left;
+      if (k > 0) res.killed[g.key as EnemyType] = (res.killed[g.key as EnemyType] ?? 0) + k;
+    }
+  }
+  for (const u of camp.units) {
+    const e = (s.bestiary[u.type] ??= { seen: 0, defeated: 0 });
+    e.seen++;
+    e.defeated += res.killed[u.type] ?? 0;
+  }
+  if (win) {
+    const bonus = 1 + 0.1 * Math.min(3, b.used);
+    const loot = lootFor(camp);
+    for (const k of RESOURCES) if (loot[k]) loot[k] = Math.round(loot[k]! * bonus);
+    res.loot = giveCapped(s, loot);
+    const rnd = mulberry32(hash(s.seed, camp.id, 555));
+    if (rnd() < 0.25 + 0.05 * Math.min(3, b.used)) res.item = makeItem(s, rnd);
+    s.camps = s.camps.filter((c) => c.id !== camp.id);
+    s.stats.battlesWon++;
+    if (s.threat.nextAt < s.simTime) s.threat.nextAt = s.simTime + 1800;
+  } else {
+    for (const k of RESOURCES) {
+      const v = Math.floor(s.resources[k] * STOLEN_SHARE);
+      if (v > 0) {
+        s.resources[k] -= v;
+        res.stolen[k] = v;
+      }
+    }
+    // Die Burg verliert ein Leben. Bis die Dynastien kommen (Etappe 4), bleibt immer mindestens eines.
+    if (s.lives > 1) {
+      s.lives--;
+      res.livesLost = 1;
+    }
+    // Das Lager bleibt, aber geschwächt: Gefallene Banditen fehlen, höchstens die Hälfte.
+    for (const u of camp.units) u.count = Math.max(Math.ceil(u.count / 2), u.count - (res.killed[u.type] ?? 0));
+    s.stats.battlesLost++;
+  }
+  return res;
+}

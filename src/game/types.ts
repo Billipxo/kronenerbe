@@ -15,7 +15,8 @@ export interface Tile {
 
 export type BuildingType =
   | 'castle' | 'house' | 'woodcutter' | 'quarry' | 'farm' | 'fisher' | 'well'
-  | 'mill' | 'bakery' | 'mine' | 'smelter' | 'smithy' | 'storehouse' | 'tavern' | 'guardhouse';
+  | 'mill' | 'bakery' | 'mine' | 'smelter' | 'smithy' | 'storehouse' | 'tavern' | 'guardhouse'
+  | 'barracks' | 'range' | 'stable' | 'workshop' | 'scout';
 
 export interface Building {
   id: number;
@@ -33,7 +34,7 @@ export type NeedMap = Record<Need, number>;
 /** Bürgerschicht, abhängig von der Stufe des Hauses. */
 export type CitizenClass = 'peasant' | 'craftsman' | 'noble';
 
-export type QuestKind = 'build' | 'produce' | 'level' | 'citizens' | 'happy' | 'land';
+export type QuestKind = 'build' | 'produce' | 'level' | 'citizens' | 'happy' | 'land' | 'win' | 'train';
 export interface Quest {
   id: number;
   kind: QuestKind;
@@ -45,6 +46,64 @@ export interface Quest {
   reward: Cost;
 }
 export type QuestSlot = { quest: Quest } | { readyAt: number };
+
+/* ---------- Truppen und Kämpfe (Etappe 3) ---------- */
+
+export const UNIT_TYPES = ['spear', 'archer', 'sword', 'rider', 'catapult'] as const;
+export type UnitType = (typeof UNIT_TYPES)[number];
+export const ENEMY_TYPES = ['thug', 'bowman', 'raider', 'captain'] as const;
+export type EnemyType = (typeof ENEMY_TYPES)[number];
+export const HERO_IDS = ['konrad', 'mira', 'alma'] as const;
+export type HeroId = (typeof HERO_IDS)[number];
+export type Row = 'front' | 'back';
+export type ItemSlot = 'weapon' | 'armor' | 'charm';
+
+export interface Troop {
+  count: number;
+  /** Erfahrung aller Soldaten zusammen; der Rang hängt vom Schnitt ab. */
+  xp: number;
+  /** Gewünschte Zahl; null = so viele, wie Platz ist. */
+  target: number | null;
+}
+
+export interface Item {
+  id: number;
+  slot: ItemSlot;
+  /** 0 gewöhnlich, 1 selten, 2 episch. */
+  rarity: number;
+  /** Index des Namens in den Texten. */
+  name: number;
+  /** Bonus in Prozent. */
+  atk: number;
+  hp: number;
+}
+
+export interface Hero {
+  id: HeroId;
+  level: number;
+  xp: number;
+  /** Verletzt bis zu diesem Zeitpunkt (simTime). */
+  injuredUntil: number;
+  equip: Partial<Record<ItemSlot, number>>;
+}
+
+export type CampTrait = 'ambush' | 'palisade' | 'warcry';
+
+export interface Camp {
+  id: number;
+  block: number;
+  x: number;
+  y: number;
+  units: { type: EnemyType; count: number }[];
+  trait: CampTrait | null;
+  spawnedAt: number;
+}
+
+export type ArmyKey = UnitType | HeroId;
+export interface Formation {
+  rows: Record<ArmyKey, Row>;
+  join: Record<ArmyKey, boolean>;
+}
 
 export interface GameState {
   version: number;
@@ -65,7 +124,10 @@ export interface GameState {
   /** Einmalige Erklärungen, die schon gezeigt wurden. */
   seenHints: string[];
   settings: { sound: boolean; music: boolean };
-  stats: { built: number; upgrades: number; produced: ResourceMap; landBought: number; questsDone: number };
+  stats: {
+    built: number; upgrades: number; produced: ResourceMap; landBought: number; questsDone: number;
+    battlesWon: number; battlesLost: number; trained: number;
+  };
   /** 1 Dorf, 2 Stadt, 3 Königreich. Sinkt nie. */
   settlement: number;
   /** Erfüllung der Bedürfnisse, 0..1. */
@@ -75,6 +137,21 @@ export interface GameState {
   expedition: { block: number; endsAt: number } | null;
   quests: { slots: QuestSlot[]; counter: number; empire: number };
   advisors: { builder: { on: boolean; priority: BuildingType[] }; scribe: { on: boolean }; timer: number };
+  /* Etappe 3 */
+  army: Record<UnitType, Troop>;
+  /** Ausbildungsfortschritt je Ausbildungsgebäude (Gebäude-ID → Sekunden). */
+  training: Record<number, number>;
+  heroes: Hero[];
+  items: Item[];
+  nextItemId: number;
+  /** Verbesserungen der Schmiede: Waffen- und Rüstungsstufe. */
+  forge: { weapons: number; armor: number; crafted: number };
+  camps: Camp[];
+  threat: { nextAt: number; counter: number; offlineSpawned: boolean };
+  lives: number;
+  formation: Formation;
+  formations: (Formation | null)[];
+  bestiary: Partial<Record<EnemyType, { seen: number; defeated: number }>>;
 }
 
 export function emptyResources(): ResourceMap {

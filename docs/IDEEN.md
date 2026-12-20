@@ -8,3 +8,5 @@ Ideen, die nicht in der Vorgabe stehen. Umsetzen nur nach Rückfrage.
 - **Feld-Infos beim Gedrückthalten:** Gedrückt halten zeigt, was ein Feld bringt, ohne das Baumenü zu öffnen.
 - **Gebiete benennen:** Neu besiedeltes Land bekommt einen Namen, den man ändern kann.
 - **Bürger, die zwischen Haus und Arbeit laufen:** passt zu Etappe 6 (Lebendigkeit).
+- **Kampf-Wiederholung:** Den letzten Kampf noch einmal anschauen, da Kämpfe ohnehin gleich ablaufen, wenn man gleich eingreift.
+- **Truppen-Vorschläge:** Im Lagerfenster ein Knopf „Passende Truppen ausbilden“, der die Ziele nach den Kontern setzt.
