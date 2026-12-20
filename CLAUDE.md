@@ -1,0 +1,21 @@
+# Kronenerbe
+
+Die vollständige Vorgabe steht in [docs/DESIGN.md](docs/DESIGN.md). Lies sie vor jeder Arbeit.
+
+## Arbeitsregeln
+
+- Baue in den Etappen aus `docs/DESIGN.md`, in dieser Reihenfolge. Jede Etappe endet spielbar: Tests grün (`npm test`), Build klappt (`npm run build`), veröffentlicht auf GitHub Pages oder bereit dafür.
+- Nach jeder Etappe: Adresse des Spiels nennen, drei bis fünf Dinge zum Ausprobieren, dann warten, bis „weiter“ kommt.
+- Der Nutzer arbeitet und testet am Handy: kurz schreiben, einfaches Deutsch, keine Fachbegriffe. Schritte auf GitHub (z. B. Pull Request zusammenführen, Pages einschalten) so erklären, dass sie am Handy gehen.
+- Was die Vorgabe nicht festlegt, selbst entscheiden und in `docs/DESIGN.md` unter „Entscheidungen“ mit einem Satz Begründung eintragen.
+- Neue Funktionen oder größere Abweichungen nur nach Rückfrage. Ideen als Liste in `docs/IDEEN.md` sammeln.
+- Der Hauptzweig bleibt immer spielbar. Spielstände müssen jedes Update überleben: bei Änderungen am Spielstand `SAVE_VERSION` erhöhen und eine Migration in `src/save/migrate.ts` mit Test schreiben.
+
+## Aufbau
+
+- `src/game/` – reine Spiellogik ohne Darstellung (Simulation, Karte, Offline-Nachrechnung). Gebäude-Daten in `buildings.ts`.
+- `src/render/` – Pixel-Grafik aus Code (Palette, Sprites, Insel, Renderer).
+- `src/save/` – Speichern (IndexedDB), Migration, Sicherungscode.
+- `src/ui/` – Oberfläche; alle Spieltexte in `src/ui/texts.ts`.
+- `tests/` – Unit-Tests (Vitest). `scripts/zeitraffer.ts` – Balancing im Zeitraffer (`npm run zeitraffer`).
+- `.github/workflows/pages.yml` – veröffentlicht jeden Push auf `main` auf GitHub Pages.

@@ -1,0 +1,8 @@
+# Ideen
+
+Ideen, die nicht in der Vorgabe stehen. Umsetzen nur nach Rückfrage.
+
+- **Gebäude abreißen oder versetzen:** Wer sich verplant hat, kann ein Gebäude gegen einen Teil der Kosten entfernen oder verschieben.
+- **Kleine Ernte-Blasen:** Ab und zu erscheint über einem Gebäude ein Symbol; antippen bringt einen kleinen Bonus. Würde aktives Spielen schon in Etappe 1 belohnen.
+- **Statistik-Seite:** Produktion der letzten Stunden als kleine Kurve.
+- **Feld-Infos beim Gedrückthalten:** Gedrückt halten zeigt, was ein Feld bringt, ohne das Baumenü zu öffnen.

@@ -1,0 +1,307 @@
+import { hash } from '../game/rng';
+import { tileAt } from '../game/sim';
+import type { BuildingType, GameState } from '../game/types';
+import type { BuildingSprite } from './buildingSprites';
+import { buildingSprite } from './buildingSprites';
+import type { Decor, Ground } from './island';
+import { buildDecor, buildGround, Flora, local, tileTop, worldToTile } from './island';
+import { PAL } from './palette';
+import { Px } from './pixel';
+
+interface Smoke { x: number; y: number; age: number; life: number; drift: number }
+
+export interface Ghost { type: BuildingType; x: number; y: number; ok: boolean }
+
+/** Zeichnet die Insel auf eine Leinwand. Pixelgenau, ganzzahlige Vergrößerung. */
+export class Renderer {
+  readonly ctx: CanvasRenderingContext2D;
+  zoom = 4;
+  camX = 0;
+  camY = 0;
+  selected: { x: number; y: number } | null = null;
+  ghost: Ghost | null = null;
+  private flora = new Flora();
+  private ground!: Ground;
+  private decor: Decor[] = [];
+  private spriteCache = new Map<string, BuildingSprite>();
+  private smoke: Smoke[] = [];
+  private smokeTimer = 0;
+  private clouds: { c: HTMLCanvasElement; x: number; y: number; speed: number }[] = [];
+  private groundKey = '';
+  private decorKey = '';
+
+  constructor(readonly canvas: HTMLCanvasElement) {
+    this.ctx = canvas.getContext('2d', { alpha: false })!;
+    this.clouds = Array.from({ length: 5 }, (_, i) => ({ c: cloud(i), x: (i * 97) % 300, y: 10 + i * 23, speed: 1 + (i % 3) * 0.6 }));
+  }
+
+  sprite(type: BuildingType, level: number): BuildingSprite {
+    const k = `${type}:${level}`;
+    let s = this.spriteCache.get(k);
+    if (!s) {
+      s = buildingSprite(type, level);
+      this.spriteCache.set(k, s);
+    }
+    return s;
+  }
+
+  /** Neu aufbauen, wenn sich Karte oder Gebäude geändert haben. */
+  sync(s: GameState) {
+    const gk = `${s.seed}:${s.size}:${JSON.stringify(s.tiles)}`;
+    if (gk !== this.groundKey) {
+      this.ground = buildGround(s);
+      this.groundKey = gk;
+    }
+    const dk = gk + s.buildings.map((b) => `${b.x},${b.y}`).join(';');
+    if (dk !== this.decorKey) {
+      this.decor = buildDecor(s, this.flora);
+      this.decorKey = dk;
+    }
+  }
+
+  resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const w = Math.round(this.canvas.clientWidth * dpr);
+    const h = Math.round(this.canvas.clientHeight * dpr);
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+    }
+  }
+
+  /** Insel mittig einpassen. */
+  fit(s: GameState) {
+    this.resize();
+    const W = this.canvas.width, H = this.canvas.height;
+    const islandW = s.size * 32;
+    this.zoom = Math.max(1, Math.min(8, Math.floor(W / islandW), Math.floor((H * 0.6) / (s.size * 16 + 40))));
+    this.centerOn(s, W / 2, H * 0.44);
+  }
+
+  centerOn(s: GameState, sx: number, sy: number) {
+    const midY = s.size * 8 + 14;
+    this.camX = Math.round(sx);
+    this.camY = Math.round(sy - midY * this.zoom);
+  }
+
+  setZoom(z: number, fx: number, fy: number) {
+    const nz = Math.max(1, Math.min(10, Math.round(z)));
+    if (nz === this.zoom) return;
+    const wx = (fx - this.camX) / this.zoom, wy = (fy - this.camY) / this.zoom;
+    this.zoom = nz;
+    this.camX = Math.round(fx - wx * nz);
+    this.camY = Math.round(fy - wy * nz);
+  }
+
+  pan(dx: number, dy: number, s: GameState) {
+    this.camX = Math.round(this.camX + dx);
+    this.camY = Math.round(this.camY + dy);
+    // Insel nicht ganz aus dem Bild schieben
+    const W = this.canvas.width, H = this.canvas.height, z = this.zoom;
+    const half = s.size * 16 * z;
+    this.camX = Math.max(-half + 40, Math.min(W + half - 40, this.camX));
+    this.camY = Math.max(-(s.size * 16 + 40) * z + 40, Math.min(H - 40, this.camY));
+  }
+
+  /** Bildschirmposition der Feldmitte (Gerätepixel). */
+  tileScreen(tx: number, ty: number): [number, number] {
+    const [wx, wy] = local(tx, ty, 0, 0);
+    return [this.camX + wx * this.zoom, this.camY + wy * this.zoom];
+  }
+
+  screenToTile(sx: number, sy: number, s: GameState): [number, number] | null {
+    const wx = (sx - this.camX) / this.zoom, wy = (sy - this.camY) / this.zoom;
+    const [tx, ty] = worldToTile(wx, wy);
+    return tileAt(s, tx, ty) ? [tx, ty] : null;
+  }
+
+  draw(s: GameState, t: number, dt: number) {
+    const { ctx } = this;
+    const W = this.canvas.width, H = this.canvas.height, z = this.zoom;
+    ctx.imageSmoothingEnabled = false;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const sky = ctx.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, '#79b4e0');
+    sky.addColorStop(0.6, '#b9dcf0');
+    sky.addColorStop(1, '#e6f2f2');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H);
+    // Wolken (langsame Parallaxe)
+    const cz = Math.max(2, z - 1);
+    for (const c of this.clouds) {
+      const span = W / cz + 80;
+      const x = (((c.x + t * c.speed * 2 + this.camX / cz / 6) % span) + span) % span - 60;
+      ctx.drawImage(c.c, Math.round(x) * cz, Math.round(c.y + this.camY / cz / 8) * cz, c.c.width * cz, c.c.height * cz);
+    }
+
+    ctx.setTransform(z, 0, 0, z, this.camX, this.camY);
+    const g = this.ground;
+    ctx.drawImage(g.canvas, g.ox, g.oy);
+    this.drawWater(s, t);
+    this.drawWaterfalls(t);
+    this.drawSelection(t);
+
+    // Objekte nach Tiefe sortiert
+    type Item = { y: number; draw: () => void };
+    const items: Item[] = [];
+    for (const d of this.decor) {
+      items.push({
+        y: d.wy,
+        draw: () => {
+          const fr = d.sway ? d.sprite.frames[Math.round(Math.sin(t * 1.3 + d.phase) * 0.9) + 1] : d.sprite.frames[0];
+          ctx.drawImage(fr, d.wx - d.sprite.ax, d.wy - d.sprite.ay);
+        },
+      });
+    }
+    for (const b of s.buildings) {
+      const sp = this.sprite(b.type, b.level);
+      const [wx, wy] = local(b.x, b.y, 0, 0);
+      let frame = 0;
+      if (b.type === 'farm') {
+        const cyc = (t / 25 + hash(b.id) % 10) % 6;
+        frame = Math.min(3, Math.floor(cyc));
+      } else if (sp.frames.length > 1) frame = Math.floor(t * 4 + b.id) % sp.frames.length;
+      items.push({ y: wy + 0.1, draw: () => ctx.drawImage(sp.frames[frame], wx - sp.ax, wy - sp.ay) });
+    }
+    const gh = this.ghost;
+    if (gh) {
+      const sp = this.sprite(gh.type, 1);
+      const [wx, wy] = local(gh.x, gh.y, 0, 0);
+      items.push({
+        y: wy + 0.2,
+        draw: () => {
+          ctx.globalAlpha = 0.55 + Math.sin(t * 5) * 0.15;
+          ctx.drawImage(sp.frames[0], wx - sp.ax, wy - sp.ay);
+          ctx.globalAlpha = 1;
+        },
+      });
+    }
+    items.sort((a, b) => a.y - b.y);
+    for (const it of items) it.draw();
+    this.updateSmoke(s, dt);
+    for (const p of this.smoke) {
+      const k = p.age / p.life;
+      ctx.globalAlpha = 0.75 * (1 - k);
+      ctx.fillStyle = k < 0.3 ? PAL.s3 : PAL.s2;
+      const size = k < 0.4 ? 1 : 2;
+      ctx.fillRect(Math.round(p.x), Math.round(p.y), size, size);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private drawWater(s: GameState, t: number) {
+    const { ctx } = this;
+    for (let ty = 0; ty < s.size; ty++)
+      for (let tx = 0; tx < s.size; tx++) {
+        const tile = tileAt(s, tx, ty)!;
+        if (tile.terrain !== 'water') continue;
+        // Glitzern
+        for (let i = 0; i < 4; i++) {
+          const h = hash(s.seed, tx, ty, i);
+          const phase = (t * 0.8 + (h % 100) / 25) % 4;
+          if (phase > 1) continue;
+          const lx = ((h >> 8) % 9) - 4.5, ly = ((h >> 16) % 9) - 4.5;
+          const [wx, wy] = local(tx, ty, lx, ly);
+          ctx.fillStyle = phase < 0.5 ? PAL.foam : PAL.w3;
+          ctx.fillRect(Math.round(wx), Math.round(wy), phase < 0.5 ? 2 : 1, 1);
+        }
+        // Strömung im Fluss: helle Striche wandern zur Kante
+        if (tile.river)
+          for (let i = 0; i < 2; i++) {
+            const h = hash(s.seed, tx, ty, 50 + i);
+            const ly = ((((t * 3 + (h % 16)) % 16) + 16) % 16) - 8;
+            const lx = ((h >> 8) % 5) - 2.5;
+            const [wx, wy] = local(tx, ty, lx, ly);
+            ctx.fillStyle = PAL.w2;
+            ctx.fillRect(Math.round(wx) - 1, Math.round(wy), 2, 1);
+          }
+      }
+  }
+
+  private drawWaterfalls(t: number) {
+    const { ctx } = this;
+    for (const f of this.ground.waterfalls) {
+      const w = f.x1 - f.x0;
+      const bottom = Math.max(this.ground.bottom(f.x0), this.ground.bottom(f.x1)) + 26;
+      for (let x = 0; x <= w; x++) {
+        const wx = f.x0 + x;
+        const top = f.top + Math.round((x / w) * 3);
+        for (let y = top; y < bottom; y++) {
+          const k = (y - top) / (bottom - top);
+          const stripe = (y - Math.floor(t * 30) + x * 3) % 7;
+          ctx.globalAlpha = k > 0.7 ? 1 - (k - 0.7) / 0.3 : 1;
+          ctx.fillStyle = x === 0 ? PAL.w1 : stripe === 0 ? PAL.foam : stripe < 3 ? PAL.w3 : PAL.w2;
+          ctx.fillRect(wx, y, 1, 1);
+        }
+      }
+      ctx.globalAlpha = 1;
+      // Gischt oben an der Kante
+      for (let i = 0; i < 5; i++) {
+        const h = hash(i, Math.floor(t * 6));
+        ctx.fillStyle = PAL.foam;
+        ctx.fillRect(f.x0 + (h % (w + 1)), f.top - 1 + ((h >> 4) % 2), 1, 1);
+      }
+      // Sprühnebel unten
+      for (let i = 0; i < 14; i++) {
+        const h = hash(i, 7);
+        const ph = (t * 0.7 + (h % 100) / 100) % 1;
+        const x = f.x0 + w / 2 + (((h >> 5) % 20) - 10) * ph * 1.4;
+        const y = bottom - 16 + ph * 14;
+        ctx.globalAlpha = 0.7 * (1 - ph);
+        ctx.fillStyle = PAL.foam;
+        ctx.fillRect(Math.round(x), Math.round(y), 1, 1);
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  private drawSelection(t: number) {
+    const sel = this.selected;
+    if (!sel) return;
+    const { ctx } = this;
+    const [sx, sy] = tileTop(sel.x, sel.y);
+    const pulse = Math.sin(t * 6) > 0;
+    ctx.fillStyle = pulse ? PAL.y2 : PAL.pl2;
+    for (let i = 0; i < 16; i++) {
+      const hw = i < 8 ? i * 2 + 2 : (16 - i) * 2;
+      ctx.fillRect(sx - hw, sy + i, 1, 1);
+      ctx.fillRect(sx + hw - 1, sy + i, 1, 1);
+    }
+    ctx.globalAlpha = 0.18;
+    for (let i = 0; i < 16; i++) {
+      const hw = i < 8 ? i * 2 + 2 : (16 - i) * 2;
+      ctx.fillRect(sx - hw, sy + i, hw * 2, 1);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private updateSmoke(s: GameState, dt: number) {
+    this.smokeTimer += dt;
+    while (this.smokeTimer > 0.35) {
+      this.smokeTimer -= 0.35;
+      for (const b of s.buildings) {
+        const sp = this.sprite(b.type, b.level);
+        const [wx, wy] = local(b.x, b.y, 0, 0);
+        for (const [dx, dy] of sp.smoke) this.smoke.push({ x: wx + dx, y: wy + dy, age: 0, life: 2.5 + Math.random(), drift: 2 + Math.random() * 2 });
+      }
+    }
+    for (const p of this.smoke) {
+      p.age += dt;
+      p.y -= dt * 5;
+      p.x += dt * p.drift * (0.5 + p.age * 0.4);
+    }
+    this.smoke = this.smoke.filter((p) => p.age < p.life);
+    if (this.smoke.length > 400) this.smoke.splice(0, this.smoke.length - 400);
+  }
+}
+
+function cloud(seed: number): HTMLCanvasElement {
+  const p = new Px(48, 16);
+  const n = 4 + (seed % 3);
+  for (let i = 0; i < n; i++) {
+    const x = 8 + i * 7 + (hash(seed, i) % 4), r = 4 + (hash(seed, i, 1) % 4);
+    p.blob(x, 10 - r * 0.4, r, r * 0.75, (_x, y) => (y > 11 ? 'w3' : 'foam'));
+  }
+  p.rect(6, 12, 36, 2, 'w3');
+  return p.c;
+}
