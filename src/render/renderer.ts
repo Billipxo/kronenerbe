@@ -1,10 +1,11 @@
 import { hash } from '../game/rng';
+import { BLOCK, blockXY, isOwned } from '../game/land';
 import { tileAt } from '../game/sim';
 import type { BuildingType, GameState } from '../game/types';
 import type { BuildingSprite } from './buildingSprites';
 import { buildingSprite } from './buildingSprites';
 import type { Decor, Ground } from './island';
-import { buildDecor, buildGround, Flora, local, tileTop, worldToTile } from './island';
+import { buildDecor, buildGhost, buildGround, Flora, local, ownedBounds, tileTop, worldToTile } from './island';
 import { PAL } from './palette';
 import { Px } from './pixel';
 
@@ -22,6 +23,16 @@ export class Renderer {
   ghost: Ghost | null = null;
   private flora = new Flora();
   private ground!: Ground;
+  private ghostLayer!: Ground;
+  private waterTiles: [number, number, boolean][] = [];
+  /** Hervorgehobenes Gebiet (z. B. beim Antippen von neuem Land). */
+  selectedBlock: number | null = null;
+  /** Ziel der Siedler (blinkt). */
+  expeditionBlock: number | null = null;
+  /** Felder, die beim Platzieren einen Bonus geben (grün) oder nehmen (rot). */
+  bonusTiles: { x: number; y: number; good: boolean }[] = [];
+  /** Umkreis eines Versorgungsgebäudes. */
+  radius: { x: number; y: number; r: number } | null = null;
   private decor: Decor[] = [];
   private spriteCache = new Map<string, BuildingSprite>();
   private smoke: Smoke[] = [];
@@ -47,10 +58,17 @@ export class Renderer {
 
   /** Neu aufbauen, wenn sich Karte oder Gebäude geändert haben. */
   sync(s: GameState) {
-    const gk = `${s.seed}:${s.size}:${JSON.stringify(s.tiles)}`;
+    const gk = `${s.seed}:${s.size}:${s.owned.join(',')}:${s.settlement}`;
     if (gk !== this.groundKey) {
       this.ground = buildGround(s);
+      this.ghostLayer = buildGhost(s);
       this.groundKey = gk;
+      this.waterTiles = [];
+      for (let ty = 0; ty < s.size; ty++)
+        for (let tx = 0; tx < s.size; tx++) {
+          const t = tileAt(s, tx, ty)!;
+          if (t.terrain === 'water' && isOwned(s, tx, ty)) this.waterTiles.push([tx, ty, !!t.river]);
+        }
     }
     const dk = gk + s.buildings.map((b) => `${b.x},${b.y}`).join(';');
     if (dk !== this.decorKey) {
@@ -73,15 +91,17 @@ export class Renderer {
   fit(s: GameState) {
     this.resize();
     const W = this.canvas.width, H = this.canvas.height;
-    const islandW = s.size * 32;
-    this.zoom = Math.max(1, Math.min(8, Math.floor(W / islandW), Math.floor((H * 0.6) / (s.size * 16 + 40))));
-    this.centerOn(s, W / 2, H * 0.44);
+    const bb = ownedBounds(s);
+    const bw = bb.x1 - bb.x0 + 8, bh = bb.y1 - bb.y0 + 50;
+    this.zoom = Math.max(1, Math.min(8, Math.floor(W / bw), Math.floor((H * 0.62) / bh)));
+    this.camX = Math.round(W / 2 - ((bb.x0 + bb.x1) / 2) * this.zoom);
+    this.camY = Math.round(H * 0.46 - ((bb.y0 + bb.y1) / 2 + 12) * this.zoom);
   }
 
   centerOn(s: GameState, sx: number, sy: number) {
-    const midY = s.size * 8 + 14;
-    this.camX = Math.round(sx);
-    this.camY = Math.round(sy - midY * this.zoom);
+    const bb = ownedBounds(s);
+    this.camX = Math.round(sx - ((bb.x0 + bb.x1) / 2) * this.zoom);
+    this.camY = Math.round(sy - ((bb.y0 + bb.y1) / 2 + 12) * this.zoom);
   }
 
   setZoom(z: number, fx: number, fy: number) {
@@ -96,11 +116,12 @@ export class Renderer {
   pan(dx: number, dy: number, s: GameState) {
     this.camX = Math.round(this.camX + dx);
     this.camY = Math.round(this.camY + dy);
-    // Insel nicht ganz aus dem Bild schieben
+    // Insel (mit Rand für neues Land) nicht ganz aus dem Bild schieben
     const W = this.canvas.width, H = this.canvas.height, z = this.zoom;
-    const half = s.size * 16 * z;
-    this.camX = Math.max(-half + 40, Math.min(W + half - 40, this.camX));
-    this.camY = Math.max(-(s.size * 16 + 40) * z + 40, Math.min(H - 40, this.camY));
+    const bb = ownedBounds(s);
+    const m = 64;
+    this.camX = Math.max(W * 0.15 - (bb.x1 + m) * z, Math.min(W * 0.85 - (bb.x0 - m) * z, this.camX));
+    this.camY = Math.max(H * 0.15 - (bb.y1 + m) * z, Math.min(H * 0.85 - (bb.y0 - m) * z, this.camY));
   }
 
   /** Bildschirmposition der Feldmitte (Gerätepixel). */
@@ -137,6 +158,10 @@ export class Renderer {
     ctx.setTransform(z, 0, 0, z, this.camX, this.camY);
     const g = this.ground;
     ctx.drawImage(g.canvas, g.ox, g.oy);
+    ctx.globalAlpha = 0.42;
+    ctx.drawImage(this.ghostLayer.canvas, this.ghostLayer.ox, this.ghostLayer.oy);
+    ctx.globalAlpha = 1;
+    this.drawBlockMarks(t);
     this.drawWater(s, t);
     this.drawWaterfalls(t);
     this.drawSelection(t);
@@ -189,12 +214,41 @@ export class Renderer {
     ctx.globalAlpha = 1;
   }
 
+  private diamond(tx: number, ty: number, col: string, alpha: number, fill = true) {
+    const { ctx } = this;
+    const [sx, sy] = tileTop(tx, ty);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = col;
+    for (let i = 0; i < 16; i++) {
+      const hw = i < 8 ? i * 2 + 2 : (16 - i) * 2;
+      if (fill) ctx.fillRect(sx - hw, sy + i, hw * 2, 1);
+      else {
+        ctx.fillRect(sx - hw, sy + i, 1, 1);
+        ctx.fillRect(sx + hw - 1, sy + i, 1, 1);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private drawBlockMarks(t: number) {
+    const mark = (b: number, col: string, a: number) => {
+      const [bx, by] = blockXY(b);
+      for (let y = 0; y < BLOCK; y++) for (let x = 0; x < BLOCK; x++) this.diamond(bx * BLOCK + x, by * BLOCK + y, col, a);
+    };
+    if (this.expeditionBlock !== null) mark(this.expeditionBlock, PAL.y2, 0.15 + 0.12 * Math.sin(t * 3));
+    if (this.selectedBlock !== null) mark(this.selectedBlock, Math.sin(t * 6) > 0 ? PAL.y2 : PAL.pl2, 0.3);
+    if (this.radius) {
+      const { x, y, r } = this.radius;
+      for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) this.diamond(x + dx, y + dy, PAL.b2, 0.2);
+    }
+    for (const b of this.bonusTiles) this.diamond(b.x, b.y, b.good ? PAL.g3 : PAL.r2, 0.35 + 0.1 * Math.sin(t * 5));
+  }
+
   private drawWater(s: GameState, t: number) {
     const { ctx } = this;
-    for (let ty = 0; ty < s.size; ty++)
-      for (let tx = 0; tx < s.size; tx++) {
-        const tile = tileAt(s, tx, ty)!;
-        if (tile.terrain !== 'water') continue;
+    for (const [tx, ty, river] of this.waterTiles) {
+      {
+        const tile = { river };
         // Glitzern
         for (let i = 0; i < 4; i++) {
           const h = hash(s.seed, tx, ty, i);
@@ -216,16 +270,17 @@ export class Renderer {
             ctx.fillRect(Math.round(wx) - 1, Math.round(wy), 2, 1);
           }
       }
+    }
   }
 
   private drawWaterfalls(t: number) {
     const { ctx } = this;
     for (const f of this.ground.waterfalls) {
-      const w = f.x1 - f.x0;
+      const w = Math.max(1, f.x1 - f.x0);
       const bottom = Math.max(this.ground.bottom(f.x0), this.ground.bottom(f.x1)) + 26;
       for (let x = 0; x <= w; x++) {
         const wx = f.x0 + x;
-        const top = f.top + Math.round((x / w) * 3);
+        const top = Math.round(f.y0 + ((f.y1 - f.y0) * x) / w);
         for (let y = top; y < bottom; y++) {
           const k = (y - top) / (bottom - top);
           const stripe = (y - Math.floor(t * 30) + x * 3) % 7;
@@ -239,7 +294,8 @@ export class Renderer {
       for (let i = 0; i < 5; i++) {
         const h = hash(i, Math.floor(t * 6));
         ctx.fillStyle = PAL.foam;
-        ctx.fillRect(f.x0 + (h % (w + 1)), f.top - 1 + ((h >> 4) % 2), 1, 1);
+        const px = h % (w + 1);
+        ctx.fillRect(f.x0 + px, Math.round(f.y0 + ((f.y1 - f.y0) * px) / w) - 1 + ((h >> 4) % 2), 1, 1);
       }
       // Sprühnebel unten
       for (let i = 0; i < 14; i++) {

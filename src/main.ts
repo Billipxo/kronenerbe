@@ -5,7 +5,8 @@ import './ui/style.css';
 import { registerSW } from 'virtual:pwa-register';
 import { catchUp } from './game/offline';
 import { randomSeed } from './game/rng';
-import { build, newGame, TICK, step, upgrade } from './game/sim';
+import { build, newGame, TICK, step } from './game/sim';
+import type { StepEvents } from './game/sim';
 import type { GameState } from './game/types';
 import { attachInput } from './input';
 import { Renderer } from './render/renderer';
@@ -54,11 +55,10 @@ async function main() {
       void save();
       return true;
     },
-    upgrade(id) {
-      const res = upgrade(state, id);
-      if (!res.ok) return false;
+    changed() {
+      r.sync(state);
       void save();
-      return true;
+      ui.render();
     },
     exportCode: () => exportCode(state),
     async importCode(code) {
@@ -143,6 +143,25 @@ async function main() {
   window.addEventListener('pagehide', () => void save());
   setInterval(() => void save(), AUTOSAVE_MS);
 
+  let questsWereReady = true;
+  function announce(ev: StepEvents) {
+    const msgs: string[] = [];
+    if (ev.research) msgs.push(T.away.research(T.research.names[ev.research]));
+    if (ev.land !== undefined) msgs.push(T.land.arrived);
+    if (ev.settlement) msgs.push(T.settlementUp(T.settlement[ev.settlement]));
+    if (ev.autoUpgrades) msgs.push(T.away.upgrades(ev.autoUpgrades));
+    const ready = !!ev.questsReady;
+    if (ready && !questsWereReady) msgs.push(T.quests.ready);
+    questsWereReady = ready;
+    if (ev.land !== undefined || ev.settlement || ev.autoUpgrades || ev.autoClaims) r.sync(state);
+    if (msgs.length) {
+      ui.toast(msgs.join(' · '));
+      ui.render(true);
+      ui.maybeHints();
+      void save();
+    }
+  }
+
   // Hauptschleife: fester Simulationstakt, gedrosselte Darstellung ohne Eingabe.
   let lastFrame = performance.now();
   let lastDraw = 0;
@@ -154,11 +173,14 @@ async function main() {
     if (wall < state.lastSeen) state.lastSeen = wall; // Uhr zurückgestellt
     const ticks = Math.floor((wall - state.lastSeen) / (TICK * 1000));
     if (ticks > 40) resume();
-    else
+    else if (ticks > 0) {
+      const ev: StepEvents = {};
       for (let i = 0; i < ticks; i++) {
-        step(state, TICK);
+        step(state, TICK, false, ev);
         state.lastSeen += TICK * 1000;
       }
+      announce(ev);
+    }
     const active = now - lastInput < ACTIVE_MS;
     if (!active && now - lastDraw < IDLE_FRAME_MS) return;
     const dt = Math.min(0.25, (now - lastFrame) / 1000);

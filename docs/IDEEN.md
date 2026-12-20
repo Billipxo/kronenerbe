@@ -6,3 +6,5 @@ Ideen, die nicht in der Vorgabe stehen. Umsetzen nur nach Rückfrage.
 - **Kleine Ernte-Blasen:** Ab und zu erscheint über einem Gebäude ein Symbol; antippen bringt einen kleinen Bonus. Würde aktives Spielen schon in Etappe 1 belohnen.
 - **Statistik-Seite:** Produktion der letzten Stunden als kleine Kurve.
 - **Feld-Infos beim Gedrückthalten:** Gedrückt halten zeigt, was ein Feld bringt, ohne das Baumenü zu öffnen.
+- **Gebiete benennen:** Neu besiedeltes Land bekommt einen Namen, den man ändern kann.
+- **Bürger, die zwischen Haus und Arbeit laufen:** passt zu Etappe 6 (Lebendigkeit).

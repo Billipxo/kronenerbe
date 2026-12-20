@@ -1,18 +1,25 @@
 import { BUILD_MENU, BUILDINGS } from '../game/buildings';
+import { BLOCK, blockOf, blockXY, isOwned, landBuyable } from '../game/land';
+import { claimQuest, currentEmpire, questDone, questProgress, questsUnlocked } from '../game/quests';
+import type { EmpireGoal } from '../game/quests';
+import { RESEARCH, researchById } from '../game/research';
 import {
-  baseProduction, buildCost, buildingAt, canAfford, cap, castleLevel, citizens, housingOf, levelLimit, placeProblem,
-  productionRates, tileAt, upgradeCost, workersNeeded, workRatio,
+  activeNeeds, ascentMissing, buildCost, buildingAt, canAfford, cap, citizens, citizensByClass, classOf, covered, happyFactor,
+  hasAdvisor, housingOf, inputRate, landCost, landProblem, landTime, lastRun, levelLimit, lockedBy, neighborBonus,
+  neighborBonusParts, outputRate, placeProblem, productionRates, researchAvailable, researchProblem, satisfaction,
+  sendSettlers, settlementProgress, startResearch, taxRate, tileAt, upgrade, upgradeCost, upgradeProblem, workersNeeded, workRatio,
 } from '../game/sim';
+import { NEEDS, RESOURCES } from '../game/types';
+import type { Building, BuildingType, Cost, GameState, Quest, Resource } from '../game/types';
 import type { OfflineReport } from '../game/offline';
-import { RESOURCES } from '../game/types';
-import type { Building, BuildingType, Cost, GameState } from '../game/types';
 import type { Renderer } from '../render/renderer';
 import { img, resIcon } from './icons';
 import { duration, fmt, fmtRate, T } from './texts';
 
 export interface UiActions {
   build(type: BuildingType, x: number, y: number): boolean;
-  upgrade(id: number): boolean;
+  /** Etwas am Spielstand hat sich geändert: speichern und neu zeichnen. */
+  changed(): void;
   exportCode(): string;
   importCode(code: string): Promise<string | null>;
   restoreBeforeImport(): Promise<boolean>;
@@ -31,13 +38,19 @@ function esc(s: string) {
 type Sheet =
   | { kind: 'none' }
   | { kind: 'tile'; x: number; y: number; choosing: BuildingType | null }
-  | { kind: 'building'; id: number };
+  | { kind: 'building'; id: number }
+  | { kind: 'land'; block: number };
+
+const bar = (v: number, cls = '') => `<span class="bar ${cls}"><i style="width:${Math.round(Math.max(0, Math.min(1, v)) * 100)}%"></i></span>`;
 
 export class Ui {
   private sheet: Sheet = { kind: 'none' };
   private sheetEl = $('#sheet');
   private topEl = $('#hud-top');
+  private toolEl = $('#toolbar');
+  private statusEl = $('#status');
   private lastSheetHtml = '';
+  private live: { el: HTMLElement; fn: () => string; last: string } | null = null;
 
   constructor(private getState: () => GameState, private r: Renderer, private act: UiActions) {
     $('#btn-menu').innerHTML = img(resIcon('menu'), 'ico big');
@@ -45,17 +58,40 @@ export class Ui {
     this.sheetEl.addEventListener('click', (e) => this.onSheetClick(e));
     this.topEl.addEventListener('click', (e) => {
       const chip = (e.target as HTMLElement).closest('[data-res]') as HTMLElement | null;
-      if (chip) this.toast(chip.dataset.tip ?? '');
+      if (!chip) return;
+      if (chip.dataset.res === 'storage') this.openStorage();
+      else if (chip.dataset.res === 'citizens') this.openRealm();
+      else this.toast(chip.dataset.tip ?? '');
     });
+    this.toolEl.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('[data-tool]') as HTMLElement | null;
+      if (!b) return;
+      const t = b.dataset.tool;
+      if (t === 'quests') this.openQuests();
+      else if (t === 'realm') this.openRealm();
+      else if (t === 'research') this.openResearch();
+      else if (t === 'advisors') this.openAdvisors();
+    });
+  }
+
+  private get s() {
+    return this.getState();
   }
 
   /* ---------- Auswahl ---------- */
 
   tapTile(x: number, y: number) {
-    const s = this.getState();
-    const b = buildingAt(s, x, y);
-    if (this.sheet.kind === 'tile' && this.sheet.choosing && this.sheet.x === x && this.sheet.y === y) return;
-    this.sheet = b ? { kind: 'building', id: b.id } : { kind: 'tile', x, y, choosing: null };
+    const s = this.s;
+    if (!isOwned(s, x, y)) {
+      const block = blockOf(x, y);
+      const st = landBuyable(s, block);
+      if (st === 'far') return this.clearSelection();
+      this.sheet = { kind: 'land', block };
+    } else {
+      const b = buildingAt(s, x, y);
+      if (this.sheet.kind === 'tile' && this.sheet.choosing && this.sheet.x === x && this.sheet.y === y) return;
+      this.sheet = b ? { kind: 'building', id: b.id } : { kind: 'tile', x, y, choosing: null };
+    }
     this.syncSelection();
     this.render(true);
   }
@@ -67,55 +103,159 @@ export class Ui {
   }
 
   private syncSelection() {
-    const s = this.getState();
+    const s = this.s;
     const sh = this.sheet;
-    if (sh.kind === 'none') {
-      this.r.selected = null;
-      this.r.ghost = null;
-    } else if (sh.kind === 'tile') {
-      this.r.selected = { x: sh.x, y: sh.y };
-      this.r.ghost = sh.choosing ? { type: sh.choosing, x: sh.x, y: sh.y, ok: true } : null;
-    } else {
+    const r = this.r;
+    r.selected = null;
+    r.ghost = null;
+    r.selectedBlock = null;
+    r.bonusTiles = [];
+    r.radius = null;
+    if (sh.kind === 'tile') {
+      r.selected = { x: sh.x, y: sh.y };
+      if (sh.choosing) {
+        r.ghost = { type: sh.choosing, x: sh.x, y: sh.y, ok: true };
+        r.bonusTiles = this.preview(sh.choosing, sh.x, sh.y).tiles;
+        const sv = BUILDINGS[sh.choosing].serves;
+        if (sv) r.radius = { x: sh.x, y: sh.y, r: sv.radius };
+      }
+    } else if (sh.kind === 'building') {
       const b = s.buildings.find((q) => q.id === sh.id);
-      this.r.selected = b ? { x: b.x, y: b.y } : null;
-      this.r.ghost = null;
-    }
+      if (b) {
+        r.selected = { x: b.x, y: b.y };
+        const sv = BUILDINGS[b.type].serves;
+        if (sv) r.radius = { x: b.x, y: b.y, r: sv.radius };
+      }
+    } else if (sh.kind === 'land') r.selectedBlock = sh.block;
     this.act.onSelectionChange();
+  }
+
+  /** Vorschau der Nachbarschaftsboni beim Platzieren. */
+  private preview(type: BuildingType, x: number, y: number) {
+    const s = this.s;
+    const d = BUILDINGS[type];
+    const own = neighborBonusParts(s, type, x, y);
+    const tiles: { x: number; y: number; good: boolean }[] = [];
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const nx = x + dx, ny = y + dy;
+        const nb = buildingAt(s, nx, ny);
+        for (const rule of d.neighborBonus ?? [])
+          if ((rule.terrain && tileAt(s, nx, ny)?.terrain === rule.terrain && !nb) || (rule.type && nb?.type === rule.type)) tiles.push({ x: nx, y: ny, good: true });
+        if (type === 'house' && nb && BUILDINGS[nb.type].noisy) tiles.push({ x: nx, y: ny, good: false });
+      }
+    // Was ändert sich für die Nachbarn?
+    const others: { name: string; pct: number }[] = [];
+    const ghost: Building = { id: -1, type, x, y, level: 1 };
+    const neighbors = s.buildings.filter((b) => Math.max(Math.abs(b.x - x), Math.abs(b.y - y)) === 1);
+    const before = neighbors.map((b) => neighborBonus(s, b.type, b.x, b.y));
+    s.buildings.push(ghost);
+    neighbors.forEach((b, i) => {
+      const diff = Math.round((neighborBonus(s, b.type, b.x, b.y) - before[i]) * 100);
+      if (diff) {
+        others.push({ name: T.building[b.type], pct: diff });
+        tiles.push({ x: b.x, y: b.y, good: diff > 0 });
+      }
+    });
+    s.buildings.pop();
+    return { own, others, tiles };
   }
 
   /* ---------- Anzeige ---------- */
 
   render(force = false) {
     this.renderTop();
+    this.renderToolbar();
+    this.renderStatus();
     this.renderSheet(force);
+    if (this.live) {
+      if (!this.live.el.isConnected) this.live = null;
+      else {
+        const html = this.live.fn();
+        if (html !== this.live.last) {
+          const scroll = this.live.el.scrollTop;
+          this.live.el.innerHTML = html;
+          this.live.el.scrollTop = scroll;
+          this.live.last = html;
+        }
+      }
+    }
   }
 
   private renderTop() {
-    const s = this.getState();
+    const s = this.s;
     const rates = productionRates(s);
     const limit = cap(s);
-    const chips = RESOURCES.map((k) => {
+    const chip = (key: string, icon: string, v: string, sub: string, tip: string, cls = '') =>
+      `<button class="chip ${cls}" data-res="${key}" data-tip="${esc(tip)}" aria-label="${esc(tip)}">${img(icon)}<span class="v">${v}</span><span class="r">${sub}</span></button>`;
+    const resChip = (k: Resource) => {
       const full = s.resources[k] >= limit - 0.5;
-      const tip = `${T.res[k]}: ${fmt(s.resources[k])} von ${fmt(limit)} · +${fmtRate(rates[k])} ${T.perMin}`;
-      return `<button class="chip${full ? ' full' : ''}" data-res="${k}" data-tip="${esc(tip)}" aria-label="${esc(tip)}">
-        ${img(resIcon(k))}<span class="v">${fmt(s.resources[k])}</span><span class="r">+${fmtRate(rates[k])}/Min</span></button>`;
-    });
+      const rate = rates[k];
+      return chip(k, resIcon(k), fmt(s.resources[k]), `${rate >= 0 ? '+' : ''}${fmtRate(rate)}/Min`,
+        `${T.res[k]}: ${fmt(s.resources[k])} von ${fmt(limit)} · ${rate >= 0 ? '+' : ''}${fmtRate(rate)} ${T.perMin}`, full ? 'full' : '');
+    };
+    const food = s.resources.fish + s.resources.bread;
+    const foodRate = rates.fish + rates.bread;
     const c = citizens(s), need = workersNeeded(s);
-    const short = need > c;
-    const tip = `${T.citizens}: ${c} · ${T.jobs}: ${need}${short ? ' · ' + T.workersShort : ''}`;
-    chips.push(`<button class="chip${short ? ' warn' : ''}" data-res="citizens" data-tip="${esc(tip)}" aria-label="${esc(tip)}">
-      ${img(resIcon('citizens'))}<span class="v">${c}</span><span class="r">Arbeit: ${need}</span></button>`);
-    const html = chips.join('');
+    const happy = Math.round(happyFactor(s) * 100);
+    const html = [
+      resChip('wood'),
+      resChip('stone'),
+      resChip('gold'),
+      chip('food', resIcon('food'), fmt(food), `${foodRate >= 0 ? '+' : ''}${fmtRate(foodRate)}/Min`,
+        `${T.food} (${T.res.fish} und ${T.res.bread}): ${fmt(food)} · ${fmtRate(foodRate)} ${T.perMin}`, foodRate < 0 && food < 50 ? 'warn' : ''),
+      chip('citizens', resIcon('citizens'), String(c), need > c ? `Arbeit: ${need}` : `${happy} %`,
+        `${T.citizens}: ${c}`, need > c ? 'warn' : ''),
+      chip('storage', resIcon('crate'), T.storageTitle, `bis ${fmt(limit)}`, T.storageTitle),
+    ].join('');
     if (html !== this.topEl.dataset.h) {
       this.topEl.innerHTML = html;
       this.topEl.dataset.h = html;
     }
   }
 
+  private renderToolbar() {
+    const s = this.s;
+    const ready = (() => {
+      const g = currentEmpire(s);
+      if (g && questDone(s, g)) return true;
+      return s.quests.slots.some((sl) => 'quest' in sl && questDone(s, sl.quest));
+    })();
+    const btn = (id: string, icon: string, label: string, badge = false) =>
+      `<button class="tool" data-tool="${id}">${img(icon, 'ico big')}<span>${label}</span>${badge ? '<b class="badge">!</b>' : ''}</button>`;
+    const items = [btn('quests', resIcon('scroll'), T.toolbar.quests, ready), btn('realm', resIcon('crown'), T.toolbar.realm)];
+    if (researchAvailable(s)) items.push(btn('research', resIcon('book'), T.toolbar.research));
+    if (hasAdvisor(s, 'builder') || hasAdvisor(s, 'scribe')) items.push(btn('advisors', resIcon('advisor'), T.toolbar.advisors));
+    const html = items.join('');
+    if (html !== this.toolEl.dataset.h) {
+      this.toolEl.innerHTML = html;
+      this.toolEl.dataset.h = html;
+    }
+    this.toolEl.classList.toggle('hidden', this.sheet.kind !== 'none');
+  }
+
+  private renderStatus() {
+    const s = this.s;
+    const parts: string[] = [];
+    if (s.research.current) {
+      const left = s.research.current.endsAt - s.simTime;
+      parts.push(`${img(resIcon('book'))} ${T.research.names[s.research.current.id]}: ${duration(left)}`);
+    }
+    if (s.expedition) parts.push(`${img(resIcon('citizens'))} ${T.land.underway(duration(s.expedition.endsAt - s.simTime))}`);
+    const html = parts.map((p) => `<div>${p}</div>`).join('');
+    if (html !== this.statusEl.dataset.h) {
+      this.statusEl.innerHTML = html;
+      this.statusEl.dataset.h = html;
+    }
+    this.statusEl.classList.toggle('hidden', !html || this.sheet.kind !== 'none');
+    this.r.expeditionBlock = s.expedition?.block ?? null;
+  }
+
   private costHtml(c: Cost) {
-    const s = this.getState();
+    const s = this.s;
     return RESOURCES.filter((k) => c[k])
-      .map((k) => `<span class="cost${s.resources[k] + 1e-9 < c[k]! ? ' lack' : ''}">${img(resIcon(k))}${fmt(c[k]!)}</span>`)
+      .map((k) => `<span class="cost${s.resources[k] + 1e-9 < c[k]! ? ' lack' : ''}" title="${T.res[k]}">${img(resIcon(k))}${fmt(c[k]!)}</span>`)
       .join('');
   }
 
@@ -125,36 +265,49 @@ export class Ui {
   }
 
   private renderSheet(force: boolean) {
-    const s = this.getState();
+    const s = this.s;
     const sh = this.sheet;
     let html = '';
     if (sh.kind === 'tile') html = this.tileHtml(s, sh);
+    else if (sh.kind === 'land') html = this.landHtml(s, sh.block);
     else if (sh.kind === 'building') {
       const b = s.buildings.find((q) => q.id === sh.id);
       html = b ? this.buildingHtml(s, b) : '';
     }
     if (!force && html === this.lastSheetHtml) return;
     this.lastSheetHtml = html;
+    const scroll = this.sheetEl.scrollTop;
     this.sheetEl.innerHTML = html;
+    if (!force) this.sheetEl.scrollTop = scroll;
     this.sheetEl.classList.toggle('open', html !== '');
     if (force) this.reveal();
   }
 
   /** Gewähltes Feld über das Menü schieben, falls es verdeckt wäre. */
   private reveal() {
-    const sel = this.r.selected;
+    const sel = this.r.selected ?? (this.sheet.kind === 'land' ? this.blockCenter(this.sheet.block) : null);
     if (!sel || this.sheet.kind === 'none') return;
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
     const limit = (window.innerHeight - this.sheetEl.offsetHeight - 24) * dpr;
     const top = 130 * dpr;
     const [, sy] = this.r.tileScreen(sel.x, sel.y);
-    const s = this.getState();
-    if (sy > limit) this.r.pan(0, Math.max(limit - sy, top - sy), s);
+    if (sy > limit) this.r.pan(0, Math.max(limit - sy, top - sy), this.s);
+  }
+
+  private blockCenter(b: number) {
+    const [bx, by] = blockXY(b);
+    return { x: bx * BLOCK + 2, y: by * BLOCK + 2 };
   }
 
   private header(title: string, sub: string, thumb = '') {
     return `<div class="sheet-head">${thumb}<div class="ttl"><h2>${esc(title)}</h2><div class="sub">${esc(sub)}</div></div>
       <button class="icon-btn" data-act="close" aria-label="${T.close}">${img(resIcon('close'), 'ico big')}</button></div>`;
+  }
+
+  private lockText(type: BuildingType) {
+    const l = lockedBy(this.s, type);
+    if (!l) return '';
+    return 'settlement' in l ? T.lockSettlement(T.settlement[l.settlement]) : T.lockCraftsmen;
   }
 
   private tileHtml(s: GameState, sh: Extract<Sheet, { kind: 'tile' }>) {
@@ -165,53 +318,108 @@ export class Ui {
       const d = BUILDINGS[type];
       const c = buildCost(s, type);
       const ok = canAfford(s, c);
-      const prod = d.produces ? `<p>${T.produces}: +${fmtRate(baseProduction(s, { id: 0, type, x: sh.x, y: sh.y, level: 1 }))} ${T.res[d.produces.res]} ${T.perMin}</p>` : '';
-      const housing = d.housing ? `<p>${T.housing(d.housing)}</p>` : '';
+      const lines: string[] = [];
+      const ghost: Building = { id: 0, type, x: sh.x, y: sh.y, level: 1 };
+      for (const p of d.produces ?? []) lines.push(`<p>${T.produces}: +${fmtRate(outputRate(s, ghost, p.res))} ${T.res[p.res]} ${T.perMin}</p>`);
+      if (d.consumes) lines.push(`<p class="muted">${T.needsIn}: ${d.consumes.map((q) => `${fmtRate(inputRate(s, ghost, q.res))} ${T.res[q.res]}`).join(', ')} ${T.perMin}</p>`);
+      if (d.housing) lines.push(`<p>${T.housing(d.housing)}</p>`);
+      if (d.serves) lines.push(`<p>${T.serves(T.needs[d.serves.need], d.serves.radius)}</p>`);
+      const pv = this.preview(type, sh.x, sh.y);
+      const bonus = [
+        ...(d.terrainBonus && t.terrain === d.terrainBonus.terrain ? [`<li class="good">${T.terrainBonus(Math.round((d.terrainBonus.factor - 1) * 100))}</li>`] : []),
+        ...pv.own.map((p) => `<li class="${p.pct > 0 ? 'good' : 'bad'}">${T.bonus[p.label] ?? p.label}: ${p.pct > 0 ? '+' : ''}${p.pct} %</li>`),
+        ...pv.others.map((o) => `<li class="${o.pct > 0 ? 'good' : 'bad'}">${T.bonusOthers(o.name, o.pct)}</li>`),
+      ];
+      const bonusHtml = d.neighborBonus || type === 'house' || pv.others.length
+        ? `<h3>${T.bonus.title}</h3>${bonus.length ? `<ul class="bonus">${bonus.join('')}</ul>` : `<p class="muted">${T.bonus.none}</p>`}`
+        : '';
       return `${this.header(T.building[type], T.buildingInfo[type], this.thumb(type, 1))}
-        <div class="body">${prod}${housing}<div class="costs">${this.costHtml(c)}</div>${ok ? '' : `<p class="warn-text">${T.problem.money}</p>`}</div>
+        <div class="body">${lines.join('')}${bonusHtml}<div class="costs">${this.costHtml(c)}</div>${ok ? '' : `<p class="warn-text">${T.problem.money}</p>`}</div>
         <div class="row"><button class="btn" data-act="back">${T.cancel}</button>
         <button class="btn primary" data-act="confirm" ${ok ? '' : 'disabled'}>${T.confirmBuild}</button></div>`;
     }
     const buildable = t.terrain === 'meadow' || t.terrain === 'fertile';
     if (!buildable) return `${this.header(name, T.terrainInfo[t.terrain])}`;
-    const cards = BUILD_MENU.map((type) => {
+    const groups: Record<string, string[]> = {};
+    for (const type of BUILD_MENU) {
       const d = BUILDINGS[type];
       const prob = placeProblem(s, type, sh.x, sh.y);
       const c = buildCost(s, type);
       const afford = canAfford(s, c);
-      const reason = prob === 'neighbor' ? T.problem.neighbor[d.needsNeighbor!] : prob ? T.problem[prob] : '';
-      return `<button class="card${prob ? ' off' : ''}${!prob && !afford ? ' poor' : ''}" data-act="choose" data-type="${type}" ${prob ? 'disabled' : ''}>
+      const reason = prob === 'neighbor' ? T.problem.neighbor[d.needsNeighbor!] : prob === 'locked' ? this.lockText(type) : prob ? T.problem[prob] : '';
+      (groups[d.category] ??= []).push(`<button class="card${prob ? ' off' : ''}${!prob && !afford ? ' poor' : ''}" data-act="choose" data-type="${type}" ${prob ? 'disabled' : ''}>
         ${this.thumb(type, 1)}<span class="cname">${T.building[type]}</span>
-        <span class="costs">${prob ? `<span class="why">${reason}</span>` : this.costHtml(c)}</span></button>`;
-    }).join('');
-    return `${this.header(name, T.chooseBuilding)}<div class="cards">${cards}</div>`;
+        <span class="costs">${prob ? `<span class="why">${reason}</span>` : this.costHtml(c)}</span></button>`);
+    }
+    const body = Object.entries(groups).map(([cat, cards]) => `<h3 class="cat">${T.category[cat]}</h3><div class="cards">${cards.join('')}</div>`).join('');
+    return `${this.header(name, T.chooseBuilding)}${body}`;
+  }
+
+  private landHtml(s: GameState, block: number) {
+    const [bx, by] = blockXY(block);
+    const counts: Record<string, number> = {};
+    for (let y = 0; y < BLOCK; y++) for (let x = 0; x < BLOCK; x++) {
+      const t = tileAt(s, bx * BLOCK + x, by * BLOCK + y)!;
+      const k = t.river ? 'river' : t.terrain;
+      counts[k] = (counts[k] ?? 0) + 1;
+    }
+    const contents = Object.entries(counts).map(([k, n]) => `${n} × ${k === 'river' ? T.river : T.terrainShort[k]}`).join(', ');
+    const prob = landProblem(s, block);
+    const c = landCost(s);
+    let action = '';
+    if (s.expedition?.block === block) action = `<p>${T.land.underway(duration(s.expedition.endsAt - s.simTime))}</p>`;
+    else if (prob === 'limit') action = `<p class="muted">${T.land.limit(T.settlement[s.settlement + 1] ?? '')}</p>`;
+    else if (prob === 'busy') action = `<p class="muted">${T.land.busy}</p>`;
+    else action = `<div class="costs">${this.costHtml(c)}</div><p class="muted">${T.land.time(duration(landTime(s)))}</p>
+      <button class="btn primary wide" data-act="settle" ${prob ? 'disabled' : ''}>${T.land.send}</button>`;
+    return `${this.header(T.land.title, T.land.info)}<div class="body"><p>${T.land.contains} ${contents}</p>${action}</div>`;
   }
 
   private buildingHtml(s: GameState, b: Building) {
     const d = BUILDINGS[b.type];
     const lines: string[] = [];
-    if (d.produces) {
-      const ratio = d.workers ? workRatio(s) : 1;
-      lines.push(`<p>${T.produces}: +${fmtRate(baseProduction(s, b) * ratio)} ${T.res[d.produces.res]} ${T.perMin}</p>`);
+    for (const p of d.produces ?? []) lines.push(`<p>${T.produces}: +${fmtRate(outputRate(s, b, p.res) * (lastRun.get(b.id) ?? 1))} ${T.res[p.res]} ${T.perMin}</p>`);
+    if (d.consumes) {
+      lines.push(`<p class="muted">${T.needsIn}: ${d.consumes.map((q) => `${fmtRate(inputRate(s, b, q.res))} ${T.res[q.res]}`).join(', ')} ${T.perMin}</p>`);
+      const f = lastRun.get(b.id) ?? 1;
+      const full = d.produces!.every((p) => s.resources[p.res] >= cap(s) - 0.5);
+      if (full) lines.push(`<p class="warn-text">${T.status.full}</p>`);
+      else if (f < 0.01) lines.push(`<p class="warn-text">${T.status.idle}</p>`);
+      else if (f < 0.98) lines.push(`<p class="warn-text">${T.status.partly(Math.round(f * 100))}</p>`);
     }
-    if (d.housing) lines.push(`<p>${T.housing(housingOf(b))}</p>`);
+    const parts = neighborBonusParts(s, b.type, b.x, b.y);
+    if (parts.length) lines.push(`<ul class="bonus">${parts.map((p) => `<li class="${p.pct > 0 ? 'good' : 'bad'}">${T.bonus[p.label] ?? p.label}: ${p.pct > 0 ? '+' : ''}${p.pct} %</li>`).join('')}</ul>`);
+    if (d.housing) {
+      lines.push(`<p>${T.housing(housingOf(b))} · ${T.taxes}: +${fmtRate(taxRate(s, b))} ${T.res.gold} ${T.perMin}</p>`);
+      if (b.type === 'house') {
+        lines.push(`<p>${T.houseClass(T.classes[classOf(b)])}</p>`);
+        const act = activeNeeds(s);
+        lines.push(`<ul class="needs">${NEEDS.filter((n) => n !== 'food').map((n) => {
+          const ok = covered(s, b, n);
+          return `<li class="${ok ? 'good' : act.includes(n) ? 'bad' : 'muted'}">${ok ? '✓' : '✗'} ${T.needs[n]}</li>`;
+        }).join('')}<li class="${s.happy.food >= 0.8 ? 'good' : 'bad'}">${s.happy.food >= 0.8 ? '✓' : '✗'} ${T.needs.food}</li></ul>`);
+      }
+    }
     if (b.type === 'castle') lines.push(`<p>${T.storage(fmt(cap(s)))}</p>`);
+    if (d.serves) lines.push(`<p>${T.serves(T.needs[d.serves.need], d.serves.radius)}</p>`);
     if (d.workers) {
       const need = workersNeeded(s), have = Math.min(need, citizens(s));
-      lines.push(`<p class="${have < need ? 'warn-text' : ''}">${T.workers(have, need)}</p>`);
+      lines.push(`<p class="${have < need ? 'warn-text' : 'muted'}">${T.workers(have, need)}</p>`);
     }
     let action = '';
     if (d.maxLevel > 1) {
-      if (b.level >= d.maxLevel) action = `<p class="muted">${T.problem.max}</p>`;
-      else if (b.level >= levelLimit(s, b)) action = `<p class="muted">${T.problem.castle}</p>`;
+      const p = upgradeProblem(s, b);
+      if (p === 'max') action = `<p class="muted">${T.problem.max}</p>`;
+      else if (p === 'castle') action = `<p class="muted">${T.problem.castle}</p>`;
+      else if (p === 'needs') action = `<p class="warn-text">${T.problem.needs} ${ascentMissing(s, b).map((n) => T.needs[n]).join(', ')}</p>
+        <p class="muted small">${ascentMissing(s, b).map((n) => T.needHow[n]).join(' ')}</p>`;
       else {
-        const c = upgradeCost(b);
-        const ok = canAfford(s, c);
+        const c = upgradeCost(b, s);
         action = `<div class="costs">${this.costHtml(c)}</div>
-          <button class="btn primary wide" data-act="upgrade" ${ok ? '' : 'disabled'}>${T.upgradeTo(b.level + 1)}</button>`;
+          <button class="btn primary wide" data-act="upgrade" ${p ? 'disabled' : ''}>${T.upgradeTo(b.level + 1)}</button>`;
       }
     }
-    const sub = d.maxLevel > 1 ? T.level(b.level, d.maxLevel) : '';
+    const sub = d.maxLevel > 1 ? T.level(b.level, Math.min(d.maxLevel, levelLimit(s, b) + (b.type === 'castle' ? 0 : 0)) === d.maxLevel ? d.maxLevel : d.maxLevel) : '';
     return `${this.header(T.building[b.type], sub, this.thumb(b.type, b.level))}
       <div class="body"><p class="muted">${T.buildingInfo[b.type]}</p>${lines.join('')}${action}</div>`;
   }
@@ -220,6 +428,7 @@ export class Ui {
     const el = (e.target as HTMLElement).closest('[data-act]') as HTMLElement | null;
     if (!el || (el as HTMLButtonElement).disabled) return;
     const sh = this.sheet;
+    const s = this.s;
     switch (el.dataset.act) {
       case 'close':
         this.clearSelection();
@@ -243,28 +452,54 @@ export class Ui {
           const type = sh.choosing;
           if (this.act.build(type, sh.x, sh.y)) {
             this.toast(T.built(T.building[type]));
-            const b = buildingAt(this.getState(), sh.x, sh.y)!;
+            const b = buildingAt(s, sh.x, sh.y)!;
             this.sheet = { kind: 'building', id: b.id };
             this.syncSelection();
             this.render(true);
-            this.maybeHints();
+            if (type === 'mill' && this.act.markHint('chain')) this.hint(T.hints.chain);
+            else this.maybeHints();
           }
         }
         break;
       case 'upgrade':
-        if (sh.kind === 'building' && this.act.upgrade(sh.id)) {
-          const b = this.getState().buildings.find((q) => q.id === sh.id)!;
+        if (sh.kind === 'building' && upgrade(s, sh.id).ok) {
+          const b = s.buildings.find((q) => q.id === sh.id)!;
           this.toast(T.upgraded(T.building[b.type], b.level));
+          this.act.changed();
           this.render(true);
+          this.maybeHints();
+        }
+        break;
+      case 'settle':
+        if (sh.kind === 'land' && sendSettlers(s, sh.block).ok) {
+          this.toast(T.land.sent);
+          this.act.changed();
+          this.clearSelection();
         }
         break;
     }
   }
 
+  /** Einmalige Erklärungen, wenn ein neues System dazukommt. */
   maybeHints() {
-    const s = this.getState();
-    if (workersNeeded(s) > citizens(s) && this.act.markHint('workers')) this.hint(T.hints.workers);
-    else if (s.buildings.length >= 6 && castleLevel(s) === 1 && this.act.markHint('castle')) this.hint(T.hints.castle);
+    const s = this.s;
+    const show = (id: string, text: string) => {
+      if (this.act.markHint(id)) {
+        this.hint(text);
+        return true;
+      }
+      return false;
+    };
+    if (workersNeeded(s) > citizens(s) && show('workers', T.hints.workers)) return;
+    if (s.buildings.length >= 5 && show('needs', T.hints.needs)) return;
+    if (questsUnlocked(s) && show('quests', T.hints.quests)) return;
+    if (researchAvailable(s) && show('research', T.hints.research)) return;
+    if (s.stats.questsDone >= 6 && show('land', T.hints.land)) return;
+    if (s.buildings.length >= 6 && show('castle', T.hints.castle)) return;
+    if (castleLevel3(s) && show('ascent', T.hints.ascent)) return;
+    if (activeNeeds(s).includes('safety') && show('safety', T.hints.safety)) return;
+    if (activeNeeds(s).includes('fun') && show('fun', T.hints.fun)) return;
+    if ((hasAdvisor(s, 'builder') || hasAdvisor(s, 'scribe')) && show('advisor', T.hints.advisor)) return;
   }
 
   /* ---------- Fenster ---------- */
@@ -291,6 +526,24 @@ export class Ui {
       if (a) close();
     });
     onOpen?.(wrap, close);
+    return wrap;
+  }
+
+  /** Fenster, dessen Inhalt sich laufend aktualisiert (Zeiten, Fortschritt). */
+  private liveModal(title: string, fn: () => string, onClick: (el: HTMLElement) => void) {
+    const wrap = this.modal(`<div class="sheet-head"><div class="ttl"><h2>${title}</h2></div>
+      <button class="icon-btn" data-act="mclose" aria-label="${T.close}">${img(resIcon('close'), 'ico big')}</button></div><div class="live"></div>`);
+    const el = wrap.querySelector('.live') as HTMLElement;
+    const html = fn();
+    el.innerHTML = html;
+    this.live = { el, fn, last: html };
+    wrap.addEventListener('click', (e) => {
+      const t = (e.target as HTMLElement).closest('[data-m]') as HTMLElement | null;
+      if (t && !(t as HTMLButtonElement).disabled) {
+        onClick(t);
+        this.render();
+      }
+    });
   }
 
   hint(text: string) {
@@ -301,11 +554,155 @@ export class Ui {
     const lines = RESOURCES.filter((k) => rep.gained[k] >= 1)
       .map((k) => `<li>${img(resIcon(k))}<b>+${fmt(rep.gained[k])}</b> ${T.res[k]}</li>`)
       .join('');
+    const extra: string[] = [];
+    for (const id of rep.research) extra.push(T.away.research(T.research.names[id]));
+    if (rep.land) extra.push(T.away.land(rep.land));
+    if (rep.settlement) extra.push(T.settlementUp(T.settlement[rep.settlement]));
+    if (rep.autoUpgrades) extra.push(T.away.upgrades(rep.autoUpgrades));
+    if (rep.autoClaims) extra.push(T.away.claims(rep.autoClaims));
+    if (rep.questsReady) extra.push(T.away.quests);
     const capped = rep.awaySeconds > rep.simulatedSeconds ? `<p class="muted">${T.away.capped(duration(rep.simulatedSeconds))}</p>` : '';
     this.modal(`<h2>${T.away.title}</h2><p>${T.away.time(duration(rep.awaySeconds))}</p>
-      ${lines ? `<ul class="gains">${lines}</ul>` : `<p>${T.away.nothing}</p>`}${capped}
+      ${lines ? `<ul class="gains">${lines}</ul>` : `<p>${T.away.nothing}</p>`}
+      ${extra.map((e) => `<p><b>${esc(e)}</b></p>`).join('')}${capped}
       ${rep.hitCap ? `<p class="muted">${T.away.full}</p>` : ''}
       <div class="row"><button class="btn primary" data-act="mclose">${T.away.ok}</button></div>`);
+  }
+
+  openStorage() {
+    this.liveModal(T.storageTitle, () => {
+      const s = this.s;
+      const rates = productionRates(s);
+      const limit = cap(s);
+      const rows = RESOURCES.filter((k) => s.resources[k] >= 0.5 || Math.abs(rates[k]) > 1e-6 || s.stats.produced[k] > 0).map((k) => `<li>${img(resIcon(k))}<span class="n">${T.res[k]}</span>
+        <span class="amt">${fmt(s.resources[k])}</span>${bar(s.resources[k] / limit, s.resources[k] >= limit - 0.5 ? 'full' : '')}
+        <span class="rate ${rates[k] < 0 ? 'neg' : ''}">${rates[k] >= 0 ? '+' : ''}${fmtRate(rates[k])}/Min</span></li>`).join('');
+      return `<p class="muted">${T.storageInfo(fmt(limit))}</p><ul class="store">${rows}</ul>`;
+    }, () => undefined);
+  }
+
+  private questText(q: Quest | EmpireGoal): string {
+    const t = T.quests.text;
+    const b = q.target ? T.building[q.target as BuildingType] ?? T.res[q.target as Resource] : '';
+    switch (q.kind) {
+      case 'build': return t.build(q.amount, b);
+      case 'level': return t.level(q.amount, b);
+      case 'produce': return t.produce(q.amount, b);
+      case 'citizens': return t.citizens(q.amount);
+      case 'happy': return t.happy(q.amount);
+      case 'land': return t.land(q.amount);
+      case 'castle': return t.castle(q.amount);
+      case 'settlement': return t.settlement(q.amount);
+      case 'research': return t.research(q.amount);
+    }
+  }
+
+  private questCard(q: Quest | EmpireGoal, idx: number, empire = false) {
+    const s = this.s;
+    const [a, b] = questProgress(s, q);
+    const done = a >= b;
+    return `<div class="quest${empire ? ' empire' : ''}${done ? ' done' : ''}">
+      ${empire ? `<div class="qhead">${img(resIcon('crown'))} ${T.quests.empire}</div>` : ''}
+      <div class="qtext">${esc(this.questText(q))}</div>
+      <div class="qprog">${bar(a / b)}<span>${fmt(Math.max(0, a))} / ${fmt(b)}</span></div>
+      <div class="qrew"><span class="muted">${T.quests.reward}</span> ${this.costHtml(q.reward).replace(/ lack/g, '')}</div>
+      ${done ? `<button class="btn primary wide" data-m="claim" data-i="${idx}">${T.quests.claim}</button>` : ''}
+    </div>`;
+  }
+
+  openQuests() {
+    this.liveModal(T.quests.title, () => {
+      const s = this.s;
+      const g = currentEmpire(s);
+      let html = g ? this.questCard(g, -1, true) : `<p>${T.quests.empireDone}</p>`;
+      if (!questsUnlocked(s)) html += `<p class="muted">${T.quests.lockedHint}</p>`;
+      else
+        html += s.quests.slots.map((sl, i) => ('quest' in sl ? this.questCard(sl.quest, i)
+          : `<div class="quest wait">${img(resIcon('clock'))} ${T.quests.next(duration(Math.max(0, sl.readyAt - s.simTime)))}</div>`)).join('');
+      return html;
+    }, (el) => {
+      if (el.dataset.m === 'claim' && claimQuest(this.s, Number(el.dataset.i))) {
+        this.toast(T.quests.claimed);
+        this.act.changed();
+        this.maybeHints();
+      }
+    });
+  }
+
+  openRealm() {
+    this.liveModal(T.realm, () => {
+      const s = this.s;
+      const cls = citizensByClass(s);
+      const prog = settlementProgress(s);
+      const act = activeNeeds(s);
+      const needs = NEEDS.map((n) => {
+        const on = act.includes(n);
+        return `<li class="${on ? '' : 'muted'}"><span class="n">${T.needs[n]}</span>${on ? bar(s.happy[n], s.happy[n] < 0.5 ? 'low' : '') : `<span class="later">${T.needLater}</span>`}
+          <span class="how">${T.needHow[n]}</span></li>`;
+      }).join('');
+      const goal = prog
+        ? `<h3>${T.settlementNext(T.settlement[prog.level])}</h3><ul class="goals">${prog.parts.map((p) => `<li class="${p.have >= p.need ? 'good' : ''}">
+          <span class="n">${T.settlementGoal[p.key]}</span>${bar(p.have / p.need)}<span>${fmt(p.have)} / ${fmt(p.need)}</span></li>`).join('')}</ul>`
+        : `<p>${T.settlementMax}</p>`;
+      return `<p class="big-title">${img(resIcon('crown'), 'ico big')} ${T.settlement[s.settlement]}</p>
+        <p>${T.citizens}: <b>${citizens(s)}</b> · ${T.classes.peasant} ${cls.peasant} · ${T.classes.craftsman} ${cls.craftsman} · ${T.classes.noble} ${cls.noble}</p>
+        <h3>${T.happiness}: ${Math.round(satisfaction(s) * 100)} %</h3>
+        <p class="muted">${T.productionFactor(Math.round(happyFactor(s) * 100))}${workRatio(s) < 1 ? ' · ' + T.workersShort : ''}</p>
+        <ul class="needs-list">${needs}</ul>${goal}`;
+    }, () => undefined);
+  }
+
+  openResearch() {
+    this.liveModal(T.research.title, () => {
+      const s = this.s;
+      const branches = ['economy', 'building'];
+      return branches.map((br) => `<h3>${T.research.branches[br]}</h3><div class="research">${RESEARCH.filter((r) => r.branch === br).map((r) => {
+        const done = s.research.done.includes(r.id);
+        const running = s.research.current?.id === r.id;
+        const p = researchProblem(s, r.id);
+        let state = '';
+        if (done) state = `<span class="good">✓ ${T.research.done}</span>`;
+        else if (running) state = `<span>${T.research.running(duration(s.research.current!.endsAt - s.simTime))}</span>${bar(1 - (s.research.current!.endsAt - s.simTime) / r.time)}`;
+        else if (p === 'requires') state = `<span class="muted">${T.research.requires(T.research.names[r.requires!])}</span>`;
+        else state = `<div class="costs">${this.costHtml(r.cost)}</div><span class="muted small">${img(resIcon('clock'))} ${duration(r.time)}</span>
+          <button class="btn primary" data-m="research" data-id="${r.id}" ${p ? 'disabled' : ''}>${T.research.start}</button>`;
+        return `<div class="ritem${done ? ' done' : ''}${running ? ' running' : ''}"><b>${T.research.names[r.id]}</b><span class="muted">${T.research.info[r.id]}</span>${state}</div>`;
+      }).join('')}</div>`).join('') + (s.research.current ? `<p class="muted">${T.research.busy}</p>` : '');
+    }, (el) => {
+      if (el.dataset.m === 'research' && startResearch(this.s, el.dataset.id!).ok) {
+        this.toast(`${T.research.title}: ${T.research.names[el.dataset.id!]}`);
+        this.act.changed();
+      }
+    });
+  }
+
+  openAdvisors() {
+    this.liveModal(T.advisors.title, () => {
+      const s = this.s;
+      const parts: string[] = [];
+      if (hasAdvisor(s, 'builder')) {
+        const pr = s.advisors.builder.priority;
+        parts.push(`<div class="advisor"><div class="arow"><b>${T.advisors.builder}</b>
+          <button class="btn ${s.advisors.builder.on ? 'primary' : ''}" data-m="toggle" data-id="builder">${s.advisors.builder.on ? T.advisors.on : T.advisors.off}</button></div>
+          <p class="muted">${T.advisors.builderInfo}</p>
+          <ol class="prio">${pr.map((t, i) => `<li>${T.building[t]}${i > 0 ? `<button class="icon-btn small" data-m="up" data-i="${i}" aria-label="${T.advisors.up}">${img(resIcon('up'))}</button>` : ''}</li>`).join('')}</ol></div>`);
+      }
+      if (hasAdvisor(s, 'scribe'))
+        parts.push(`<div class="advisor"><div class="arow"><b>${T.advisors.scribe}</b>
+          <button class="btn ${s.advisors.scribe.on ? 'primary' : ''}" data-m="toggle" data-id="scribe">${s.advisors.scribe.on ? T.advisors.on : T.advisors.off}</button></div>
+          <p class="muted">${T.advisors.scribeInfo}</p></div>`);
+      return parts.join('') || `<p class="muted">${T.advisors.none}</p>`;
+    }, (el) => {
+      const s = this.s;
+      if (el.dataset.m === 'toggle') {
+        const a = s.advisors[el.dataset.id as 'builder' | 'scribe'];
+        a.on = !a.on;
+      } else if (el.dataset.m === 'up') {
+        const i = Number(el.dataset.i), pr = s.advisors.builder.priority;
+        [pr[i - 1], pr[i]] = [pr[i], pr[i - 1]];
+      }
+      this.act.changed();
+    });
   }
 
   async openMenu() {
@@ -362,8 +759,14 @@ export class Ui {
   }
 }
 
+function castleLevel3(s: GameState) {
+  return s.buildings.some((b) => b.type === 'castle' && b.level >= 2);
+}
+
 const thumbs = new Map<string, string>();
 function thumbUrl(c: HTMLCanvasElement, key: string) {
   if (!thumbs.has(key)) thumbs.set(key, c.toDataURL());
   return thumbs.get(key)!;
 }
+
+void researchById;

@@ -1,4 +1,5 @@
 import { cap, step } from './sim';
+import type { StepEvents } from './sim';
 import { RESOURCES, emptyResources } from './types';
 import type { GameState, ResourceMap } from './types';
 
@@ -14,26 +15,43 @@ export interface OfflineReport {
   gained: ResourceMap;
   /** Mindestens ein Lager wurde voll. */
   hitCap: boolean;
+  /** Was in der Zeit fertig wurde. */
+  research: string[];
+  land: number;
+  settlement?: number;
+  autoUpgrades: number;
+  autoClaims: number;
+  questsReady: boolean;
 }
 
 /**
  * Rechnet die Zeit seit dem letzten Besuch nach. Offline passiert nur Gutes:
- * Es wird nur produziert, nie etwas abgezogen. Eine zurückgestellte Uhr ergibt einfach 0.
+ * Es wird nur produziert, die Zufriedenheit sinkt nie. Eine zurückgestellte Uhr ergibt einfach 0.
  */
 export function catchUp(s: GameState, now: number, maxSeconds = MAX_OFFLINE_SECONDS): OfflineReport {
   const raw = (now - s.lastSeen) / 1000;
   const away = Number.isFinite(raw) && raw > 0 ? raw : 0;
   const total = Math.min(away, maxSeconds);
-  const gained = emptyResources();
+  const start = { ...s.resources };
+  const rep: OfflineReport = {
+    awaySeconds: away, simulatedSeconds: total, gained: emptyResources(), hitCap: false,
+    research: [], land: 0, autoUpgrades: 0, autoClaims: 0, questsReady: false,
+  };
   let left = total;
   while (left > 1e-6) {
     const dt = Math.min(OFFLINE_STEP, left);
-    const g = step(s, dt);
-    for (const k of RESOURCES) gained[k] += g[k];
+    const ev: StepEvents = {};
+    step(s, dt, true, ev);
+    if (ev.research) rep.research.push(ev.research);
+    if (ev.land !== undefined) rep.land++;
+    if (ev.settlement) rep.settlement = ev.settlement;
+    rep.autoUpgrades += ev.autoUpgrades ?? 0;
+    rep.autoClaims += ev.autoClaims ?? 0;
+    if (ev.questsReady) rep.questsReady = true;
     left -= dt;
   }
-  s.lastSeen = now;
-  const capReached = RESOURCES.some((k) => gained[k] > 0 && s.resources[k] >= cap(s) - 1e-6);
-  return { awaySeconds: away, simulatedSeconds: total, gained, hitCap: capReached };
+  if (Number.isFinite(now)) s.lastSeen = now;
+  for (const k of RESOURCES) rep.gained[k] = s.resources[k] - start[k];
+  rep.hitCap = RESOURCES.some((k) => rep.gained[k] > 0 && s.resources[k] >= cap(s) - 1e-6);
+  return rep;
 }
-

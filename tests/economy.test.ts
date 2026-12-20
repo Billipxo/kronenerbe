@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, storageCap } from '../src/game/buildings';
 import { generateMap } from '../src/game/map';
+import { generateWorld, START_OFFSET } from '../src/game/land';
 import {
-  build, buildCost, canAfford, cap, citizens, newGame, placeProblem, productionRates, step, upgrade, upgradeCost, workRatio,
+  build, buildCost, canAfford, cap, citizens, newGame, outputRate, placeProblem, step, upgrade, upgradeCost, workRatio,
 } from '../src/game/sim';
 import type { GameState, Terrain } from '../src/game/types';
 
@@ -12,29 +13,31 @@ function findSpot(s: GameState, type: keyof typeof BUILDINGS): [number, number] 
 }
 
 function rich(s: GameState) {
-  s.resources = { wood: 400, stone: 400, wheat: 400, fish: 400, gold: 400 };
+  for (const k of Object.keys(s.resources) as (keyof typeof s.resources)[]) s.resources[k] = 400;
 }
 
 describe('Karte', () => {
   it('ist für denselben Seed gleich und für andere Seeds verschieden', () => {
     expect(generateMap(42)).toEqual(generateMap(42));
+    expect(generateWorld(42)).toEqual(generateWorld(42));
     expect(JSON.stringify(generateMap(42))).not.toEqual(JSON.stringify(generateMap(43)));
   });
 
   it('hat für viele Seeds Platz für jedes Grundgebäude', () => {
     for (let seed = 1; seed < 200; seed++) {
       const s = newGame(seed, 0);
-      const kinds = new Set<Terrain>(s.tiles.map((t) => t.terrain));
+      const kinds = new Set<Terrain>(generateMap(seed).map((t) => t.terrain));
       expect(kinds.has('forest') && kinds.has('mountain') && kinds.has('water')).toBe(true);
       for (const t of ['house', 'woodcutter', 'quarry', 'farm', 'fisher'] as const) findSpot(s, t);
-      const last = s.tiles.slice((s.size - 1) * s.size);
-      expect(last.some((t) => t.river)).toBe(true); // Wasserfall an der vorderen Kante
+      // Der Fluss läuft über den vorderen Rand der Start-Insel hinaus (Wasserfall)
+      const row = START_OFFSET + 7;
+      expect(s.tiles.slice(row * s.size + START_OFFSET, row * s.size + START_OFFSET + 8).some((t) => t.river)).toBe(true);
     }
   });
 });
 
 describe('Wirtschaft', () => {
-  it('Bauen kostet Rohstoffe, jedes weitere Gebäude derselben Art ×1,45', () => {
+  it('Bauen kostet Rohstoffe, jedes weitere Gebäude derselben Art kostet mehr (Häuser ×1,2, sonst ×1,45)', () => {
     const s = newGame(1, 0);
     rich(s);
     const first = buildCost(s, 'house').wood!;
@@ -42,14 +45,18 @@ describe('Wirtschaft', () => {
     const before = s.resources.wood;
     expect(build(s, 'house', x, y).ok).toBe(true);
     expect(s.resources.wood).toBe(before - first);
-    expect(buildCost(s, 'house').wood).toBe(Math.ceil(BUILDINGS.house.cost.wood! * 1.45));
+    expect(buildCost(s, 'house').wood).toBe(Math.ceil(BUILDINGS.house.cost.wood! * 1.2));
+    const [fx, fy] = findSpot(s, 'farm');
+    expect(build(s, 'farm', fx, fy).ok).toBe(true);
+    expect(buildCost(s, 'farm').wood).toBe(Math.ceil(BUILDINGS.farm.cost.wood! * 1.45));
   });
 
   it('verbietet falsches Gelände, besetzte Felder und fehlende Nachbarn', () => {
     const s = newGame(1, 0);
-    const water = s.tiles.findIndex((t) => t.terrain === 'water');
+    const water = s.tiles.findIndex((t, i) => t.terrain === 'water' && placeProblem(s, 'house', i % s.size, Math.floor(i / s.size)) !== 'unowned');
     expect(placeProblem(s, 'house', water % s.size, Math.floor(water / s.size))).toBe('terrain');
-    expect(placeProblem(s, 'house', 3, 3)).toBe('occupied');
+    expect(placeProblem(s, 'house', 3 + START_OFFSET, 3 + START_OFFSET)).toBe('occupied');
+    expect(placeProblem(s, 'house', 0, 0)).toBe('unowned');
     // Ein Wiesenfeld ohne Wald daneben: Holzfäller geht nicht.
     let found = false;
     for (let y = 0; y < s.size && !found; y++)
@@ -73,13 +80,14 @@ describe('Wirtschaft', () => {
     build(s, 'house', hx, hy);
     const [x, y] = findSpot(s, 'woodcutter');
     const r = build(s, 'woodcutter', x, y);
-    if (!r.ok) throw new Error();
-    const r1 = productionRates(s).wood;
-    const c1 = upgradeCost(r.building).wood!;
-    s.buildings.find((b) => b.type === 'castle')!.level = 3;
-    upgrade(s, r.building.id);
-    expect(productionRates(s).wood / r1).toBeCloseTo(1.1, 5);
-    expect(upgradeCost(r.building).wood).toBe(Math.ceil(BUILDINGS.woodcutter.upgradeCost.wood! * 1.15));
+    if (!r.ok || !r.building) throw new Error();
+    const b = r.building;
+    const r1 = outputRate(s, b, 'wood');
+    const c1 = upgradeCost(b).wood!;
+    s.buildings.find((q) => q.type === 'castle')!.level = 3;
+    upgrade(s, b.id);
+    expect(outputRate(s, b, 'wood') / r1).toBeCloseTo(1.1, 5);
+    expect(upgradeCost(b).wood).toBe(Math.ceil(BUILDINGS.woodcutter.upgradeCost.wood! * 1.15));
     expect(c1).toBe(BUILDINGS.woodcutter.upgradeCost.wood);
   });
 
@@ -88,7 +96,7 @@ describe('Wirtschaft', () => {
     rich(s);
     const [x, y] = findSpot(s, 'house');
     const r = build(s, 'house', x, y);
-    if (!r.ok) throw new Error();
+    if (!r.ok || !r.building) throw new Error();
     expect(upgrade(s, r.building.id)).toEqual({ ok: false, reason: 'castle' });
   });
 
@@ -106,7 +114,7 @@ describe('Wirtschaft', () => {
   it('Lager haben eine Obergrenze, die nichts wegnimmt', () => {
     const s = newGame(1, 0);
     s.resources.gold = cap(s) + 50; // z. B. aus Beute
-    step(s, 3600);
+    for (let i = 0; i < 60; i++) step(s, 60);
     expect(s.resources.gold).toBe(cap(s) + 50);
     expect(s.resources.wood).toBeLessThanOrEqual(cap(s));
   });
@@ -118,6 +126,8 @@ describe('Wirtschaft', () => {
         const c = upgradeCost({ id: 0, type, x: 0, y: 0, level });
         for (const v of Object.values(c)) expect(v).toBeLessThanOrEqual(storageCap(castleLvl));
       }
+      const c = BUILDINGS[type].cost;
+      for (const v of Object.values(c)) expect(v).toBeLessThanOrEqual(storageCap(1));
     }
   });
 

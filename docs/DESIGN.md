@@ -304,3 +304,27 @@ Was die Vorgabe offenlässt, entscheide ich hier, jeweils mit einem Satz Begrün
 - **Schriften:** Pixelify Sans für Überschriften und Atkinson Hyperlegible für Text, beide mit OFL-Lizenz und lokal eingebunden.
 - **Kein Gegnerlager, keine laufenden Bürger, kein Ton in Etappe 1:** Sie gehören laut Etappenplan zu Etappe 3 und 6.
 - **Umfang von Etappe 1:** Laut Zeitraffer ist die kleine Insel nach etwa einem Tag ausgebaut; mehr Tiefe kommt mit Etappe 2 (Land erweitern, Ketten, Ziele). Der Vergleich „aktiv gegen nebenbei“ wird ab Etappe 2 und 3 geprüft, wenn es Boni, Kämpfe und Ereignisse gibt.
+
+### Etappe 2
+
+- **Größere Welt:** Die Welt ist 32 × 32 Felder groß und in Gebiete zu 4 × 4 Feldern geteilt; man startet mit den 4 mittleren Gebieten (der alten Insel) und holt weitere mit Siedlern dazu, damit die Stadt Schritt für Schritt wächst.
+- **Land erweitern:** Siedler kosten Holz, Fisch und Gold, brauchen ab 3 Minuten und werden mit jedem Gebiet etwas teurer; ein Dorf darf 9 Gebiete haben, eine Stadt 20, ein Königreich 36, damit die Siedlungsstufe spürbar mehr Platz bringt.
+- **Alte Spielstände:** Die Insel aus Etappe 1 wird mitten in die neue Welt gesetzt, alle Gebäude und Rohstoffe bleiben erhalten (Migration mit Test).
+- **Produktionsketten:** Weizen → Mühle → Mehl → Bäckerei → Brot sowie Erz (Mine am Berg) → Schmelze → Eisen → Schmiede → Waffen und Rüstungen; Waffen und Rüstungen werden in Etappe 3 für Truppen gebraucht.
+- **Nahrung:** Bauern essen Fisch (sonst Brot), Handwerker und Adlige brauchen Brot; so lohnt sich die Brotkette, sobald Bürger aufsteigen.
+- **Offline essen die Bürger nichts vom Vorrat:** So verliert man während der Abwesenheit nichts, wie es die Vorgabe will.
+- **Bedürfnisse:** Nahrung und Wasser von Anfang an, Sicherheit ab 30 Bürgern, Unterhaltung ab der Stadt; ein neues Bedürfnis kommt erst, wenn man es erfüllen kann.
+- **Versorgung über Reichweite:** Brunnen (3 Felder), Wachhaus (4 Felder) und Wirtshaus (4 Felder) versorgen die Häuser in ihrer Nähe; die Reichweite wird beim Platzieren angezeigt, das macht die Stadtplanung zur aktiven Aufgabe.
+- **Zufriedenheit:** Der Schnitt der Bedürfnisse ergibt 80 bis 120 % auf Produktion und Steuern (Vorgabe); im Spiel ändert sie sich langsam, offline sinkt sie nie.
+- **Aufstieg:** Häuser auf Stufe 1–2 sind Bauern, 3–4 Handwerker, 5 Adlige; für Stufe 3 braucht das Haus Nahrung, Wasser und Sicherheit, für Stufe 5 zusätzlich Unterhaltung.
+- **Siedlungsstufen:** Stadt bei 80 Bürgern, Burg 3 und 20 Handwerkern; Königreich bei 250 Bürgern, Burg 5, 60 Handwerkern und 30 Adligen; damit ist das Königreich laut Zeitraffer nach etwa 3 Tagen erreicht.
+- **Nachbarschaftsboni:** Je Nachbarfeld (auch schräg) gibt es feste Boni, etwa Mühle +10 % je Feld daneben und Bäckerei +20 % neben einer Mühle; laute Betriebe senken die Steuern angrenzender Häuser; vor dem Bauen zeigt eine Vorschau alle Boni, auch die Wirkung auf die Nachbarn.
+- **Lager:** Lagerhäuser erhöhen das Lager um 25 % je Stufe; der Ausbau der Burg ist als feste Tabelle hinterlegt, die immer ins Lager passt (Test).
+- **Forschung:** Zwei Zweige (Wirtschaft und Bauwesen) mit je 7 Forschungen, freigeschaltet ab Burgstufe 2; immer nur eine Forschung auf einmal, damit die Wahl zählt. Militär, Handel und Magie folgen in späteren Etappen.
+- **Aufträge:** Drei Aufträge gleichzeitig ab dem dritten Reichsauftrag; ein erledigter Platz füllt sich nach 30 Minuten neu. Dazu eine feste Reihe von 17 Reichsaufträgen als roter Faden.
+- **Erste Berater:** Baumeister (baut nach Prioritätenliste aus und lässt immer ein Fünftel im Lager) und Schreiber (holt erledigte Aufträge ab), beide per Forschung freigeschaltet, einzeln schaltbar und auch offline aktiv.
+- **Kostenanstieg je Gebäude:** Häuser ×1,2 und Versorgungsgebäude ×1,3 statt ×1,45, weil man von ihnen viele braucht; sonst wäre das Königreich nicht erreichbar.
+- **Die Burg liefert etwas Holz (2,4 pro Minute):** So kann man sich nie festfahren, wenn man alles Holz ohne Holzfäller verbaut hat.
+- **Startvorrat Fisch:** Neue Spiele beginnen mit 40 Fisch, damit die ersten Bürger versorgt sind, bis die Fischerhütte steht.
+- **Aktiv gegen nebenbei:** Der Zeitraffer vergleicht eine Stunde aktiv (bauen, ausbauen, Aufträge) mit einer Stunde offline ab demselben Stand nach einem Tag; Ergebnis etwa Faktor 2,7.
+- **Neue Systeme nach und nach:** Aufträge, Forschung und Berater erscheinen erst, wenn sie freigeschaltet sind, und werden einmal in höchstens zwei Sätzen erklärt.

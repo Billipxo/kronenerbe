@@ -13,9 +13,9 @@ Die vollständige Vorgabe steht in [docs/DESIGN.md](docs/DESIGN.md). Lies sie vo
 
 ## Aufbau
 
-- `src/game/` – reine Spiellogik ohne Darstellung (Simulation, Karte, Offline-Nachrechnung). Gebäude-Daten in `buildings.ts`.
+- `src/game/` – reine Spiellogik ohne Darstellung (Simulation, Welt und Land, Forschung, Aufträge, Offline-Nachrechnung). Gebäude-Daten in `buildings.ts`.
 - `src/render/` – Pixel-Grafik aus Code (Palette, Sprites, Insel, Renderer).
 - `src/save/` – Speichern (IndexedDB), Migration, Sicherungscode.
 - `src/ui/` – Oberfläche; alle Spieltexte in `src/ui/texts.ts`.
-- `tests/` – Unit-Tests (Vitest). `scripts/zeitraffer.ts` – Balancing im Zeitraffer (`npm run zeitraffer`).
+- `tests/` – Unit-Tests (Vitest). `scripts/zeitraffer.ts` – Balancing im Zeitraffer mit Leitplanken (`npm run zeitraffer`, `npm run zeitraffer -- aktiv`).
 - `.github/workflows/pages.yml` – veröffentlicht jeden Push auf `main` auf GitHub Pages.

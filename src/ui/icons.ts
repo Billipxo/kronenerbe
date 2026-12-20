@@ -15,7 +15,9 @@ function cached(key: string, draw: (p: Px) => void) {
   return cache.get(key)!;
 }
 
-export function resIcon(r: Resource | 'citizens' | 'menu' | 'close'): string {
+export type IconName = Resource | 'citizens' | 'menu' | 'close' | 'food' | 'crate' | 'scroll' | 'crown' | 'book' | 'advisor' | 'smile' | 'clock' | 'up';
+
+export function resIcon(r: IconName): string {
   return cached(r, (p) => {
     switch (r) {
       case 'wood':
@@ -49,6 +51,79 @@ export function resIcon(r: Resource | 'citizens' | 'menu' | 'close'): string {
         break;
       case 'menu':
         for (let i = 0; i < 3; i++) p.rect(1, 2 + i * 3, 10, 2, 'pl2');
+        break;
+      case 'flour':
+        p.poly([[2, 4], [10, 4], [9, 11], [3, 11]], 'pl2');
+        p.rect(4, 2, 4, 2, 'pl1');
+        p.rect(3, 6, 6, 1, 'pl0');
+        break;
+      case 'bread':
+        p.blob(6, 7, 5, 3.5, (_x, y) => (y < 6 ? 'y1' : 'a1'));
+        for (let i = 0; i < 3; i++) p.set(4 + i * 2, 5, 'y2');
+        break;
+      case 'ore':
+        p.blob(6, 7, 4.5, 3.5, (x, y) => (x - y > 0 ? 's1' : 's0'));
+        p.set(4, 6, 'a1'); p.set(7, 8, 'a2'); p.set(6, 5, 'a1');
+        break;
+      case 'iron':
+        p.poly([[1, 8], [4, 5], [11, 5], [8, 8]], 's3');
+        p.poly([[1, 8], [8, 8], [8, 10], [1, 10]], 's1');
+        p.poly([[8, 8], [11, 5], [11, 7], [8, 10]], 's2');
+        break;
+      case 'weapons':
+        p.line([2, 10], [9, 3], 's3');
+        p.line([3, 10], [10, 3], 's2');
+        p.line([2, 7], [5, 10], 't1');
+        p.rect(1, 10, 2, 2, 't1');
+        break;
+      case 'armor':
+        p.poly([[2, 2], [10, 2], [10, 7], [6, 11], [2, 7]], (x) => (x > 6 ? 's3' : 's2'));
+        p.rect(5, 3, 2, 6, 'b1');
+        break;
+      case 'food':
+        p.blob(4, 7, 3, 2, 's2');
+        p.poly([[6, 7], [8, 5], [8, 9]], 's1');
+        p.blob(8, 6, 3.5, 2.5, (_x, y) => (y < 5 ? 'y1' : 'a1'));
+        break;
+      case 'crate':
+        p.rect(1, 3, 10, 8, 't2');
+        p.rect(1, 3, 10, 1, 'e3');
+        p.line([1, 4], [10, 10], 't1');
+        p.rect(1, 7, 10, 1, 't1');
+        break;
+      case 'scroll':
+        p.rect(2, 2, 8, 9, 'pl1');
+        p.rect(1, 1, 10, 2, 'pl0');
+        p.rect(1, 10, 10, 2, 'pl0');
+        for (let i = 0; i < 3; i++) p.rect(3, 4 + i * 2, 6, 1, 't1');
+        break;
+      case 'crown':
+        p.poly([[1, 4], [3.5, 7], [6, 2], [8.5, 7], [11, 4], [10, 10], [2, 10]], (_x, y) => (y > 8 ? 'y0' : 'y1'));
+        p.set(6, 6, 'r1'); p.set(3, 8, 'b1'); p.set(9, 8, 'b1');
+        break;
+      case 'book':
+        p.rect(2, 2, 8, 9, 'r1');
+        p.rect(3, 3, 7, 7, 'r2');
+        p.rect(2, 10, 9, 1, 'pl1');
+        p.rect(5, 5, 3, 2, 'y2');
+        break;
+      case 'advisor':
+        p.blob(6, 4, 2.4, 2.4, 'pl1');
+        p.rect(3, 1, 6, 2, 'b0');
+        p.poly([[2, 11], [3, 7], [9, 7], [10, 11]], 'r1');
+        p.rect(5, 7, 2, 4, 'y1');
+        break;
+      case 'smile':
+        p.blob(6, 6, 5, 5, 'y2');
+        p.set(4, 5, 'outline'); p.set(8, 5, 'outline');
+        p.rect(4, 8, 5, 1, 'outline'); p.set(3, 7, 'outline'); p.set(9, 7, 'outline');
+        break;
+      case 'clock':
+        p.blob(6, 6, 5, 5, 'pl2');
+        p.rect(6, 3, 1, 4, 'outline'); p.rect(6, 6, 3, 1, 'outline');
+        break;
+      case 'up':
+        p.poly([[6, 1], [11, 6], [8, 6], [8, 11], [4, 11], [4, 6], [1, 6]], 'g2');
         break;
       case 'close':
         for (let i = 0; i < 8; i++) {

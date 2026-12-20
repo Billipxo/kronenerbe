@@ -1,33 +1,52 @@
-import { BUILDINGS, CASTLE_GROWTH, COPY_GROWTH, COST_GROWTH, GOLD_PER_CITIZEN, PROD_GROWTH, storageCap } from './buildings';
-import { CASTLE_POS, generateMap, NEIGHBORS4, START_SIZE, WELL_POS } from './map';
-import { RESOURCES, emptyResources } from './types';
-import type { Building, BuildingType, Cost, GameState, ResourceMap, Tile } from './types';
+import {
+  BUILDINGS, classOfLevel, COPY_GROWTH, COST_GROWTH, FOOD_PER_CITIZEN, GOLD_PER_CITIZEN, NOISE_PENALTY, PROD_GROWTH,
+  PRODUCTION_ORDER, storageCap,
+} from './buildings';
+import type { BuildingDef } from './buildings';
+import { blockOf, generateWorld, isOwned, landBuyable, landCostBase, landTimeBase, START_OFFSET, startBlocks, WORLD_SIZE } from './land';
+import { CASTLE_POS, NEIGHBORS4, WELL_POS } from './map';
+import { checkQuests, initialQuests } from './quests';
+import { RESEARCH, RESEARCH_CASTLE_LEVEL, researchById } from './research';
+import type { Effect } from './research';
+import { emptyResources, NEEDS, RESOURCES } from './types';
+import type { Building, BuildingType, CitizenClass, Cost, GameState, Need, Resource, ResourceMap, Tile } from './types';
 
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 /** Fester Takt der Simulation im laufenden Spiel (Sekunden). */
 export const TICK = 0.25;
+/** Berater handeln alle so viele Sekunden. */
+export const ADVISOR_INTERVAL = 30;
 
 export function newGame(seed: number, now: number): GameState {
-  const tiles = generateMap(seed, START_SIZE);
+  const o = START_OFFSET;
   return {
     version: SAVE_VERSION,
     seed,
-    size: START_SIZE,
-    tiles,
+    size: WORLD_SIZE,
+    tiles: generateWorld(seed),
+    owned: startBlocks(),
     buildings: [
-      { id: 1, type: 'castle', x: CASTLE_POS.x, y: CASTLE_POS.y, level: 1 },
-      { id: 2, type: 'well', x: WELL_POS.x, y: WELL_POS.y, level: 1 },
+      { id: 1, type: 'castle', x: CASTLE_POS.x + o, y: CASTLE_POS.y + o, level: 1 },
+      { id: 2, type: 'well', x: WELL_POS.x + o, y: WELL_POS.y + o, level: 1 },
     ],
     nextId: 3,
-    resources: { wood: 40, stone: 10, wheat: 0, fish: 0, gold: 20 },
+    resources: { ...emptyResources(), wood: 40, stone: 10, gold: 20, fish: 40 },
     simTime: 0,
     lastSeen: now,
     createdAt: now,
     seenHints: [],
     settings: { sound: true, music: true },
-    stats: { built: 0, upgrades: 0, produced: emptyResources() },
+    stats: { built: 0, upgrades: 0, produced: emptyResources(), landBought: 0, questsDone: 0 },
+    settlement: 1,
+    happy: { food: 1, water: 1, safety: 1, fun: 1 },
+    research: { done: [], current: null },
+    expedition: null,
+    quests: initialQuests(),
+    advisors: { builder: { on: false, priority: ['house', 'farm', 'woodcutter', 'mill', 'bakery', 'fisher', 'quarry'] }, scribe: { on: false }, timer: 0 },
   };
 }
+
+/* ---------------- Abfragen ---------------- */
 
 export function tileAt(s: GameState, x: number, y: number): Tile | undefined {
   if (x < 0 || y < 0 || x >= s.size || y >= s.size) return undefined;
@@ -42,8 +61,22 @@ export function castleLevel(s: GameState): number {
   return s.buildings.find((b) => b.type === 'castle')?.level ?? 1;
 }
 
+function effects(s: GameState): Effect[] {
+  return s.research.done.map((id) => researchById(id)?.effect).filter(Boolean) as Effect[];
+}
+
+export function hasAdvisor(s: GameState, id: 'builder' | 'scribe'): boolean {
+  return effects(s).some((e) => e.kind === 'advisor' && e.id === id);
+}
+
+function effectPct(s: GameState, pred: (e: Effect) => number): number {
+  return effects(s).reduce((a, e) => a + pred(e), 0);
+}
+
 export function cap(s: GameState): number {
-  return storageCap(castleLevel(s));
+  const storage = s.buildings.reduce((a, b) => a + (BUILDINGS[b.type].storage ?? 0) * b.level, 0);
+  const research = effectPct(s, (e) => (e.kind === 'storage' ? e.pct : 0)) / 100;
+  return Math.floor(storageCap(castleLevel(s)) * (1 + storage + research));
 }
 
 export function housingOf(b: Building): number {
@@ -52,8 +85,18 @@ export function housingOf(b: Building): number {
   return d.housing + (d.housingPerLevel ?? 0) * (b.level - 1);
 }
 
+export function classOf(b: Building): CitizenClass {
+  return b.type === 'castle' ? 'peasant' : classOfLevel(b.level);
+}
+
 export function citizens(s: GameState): number {
   return s.buildings.reduce((n, b) => n + housingOf(b), 0);
+}
+
+export function citizensByClass(s: GameState): Record<CitizenClass, number> {
+  const out = { peasant: 0, craftsman: 0, noble: 0 };
+  for (const b of s.buildings) out[classOf(b)] += housingOf(b);
+  return out;
 }
 
 export function workersNeeded(s: GameState): number {
@@ -67,30 +110,173 @@ export function workRatio(s: GameState): number {
   return Math.min(1, citizens(s) / need);
 }
 
-/** Produktion eines einzelnen Gebäudes pro Sekunde (ohne Arbeitermangel). */
-export function baseProduction(s: GameState, b: Building): number {
-  const d = BUILDINGS[b.type];
-  if (!d.produces) return 0;
-  let p = d.produces.perSec * PROD_GROWTH ** (b.level - 1);
-  if (d.terrainBonus && tileAt(s, b.x, b.y)?.terrain === d.terrainBonus.terrain) p *= d.terrainBonus.factor;
-  return p;
+/* ---------------- Bedürfnisse ---------------- */
+
+/** Welche Bedürfnisse zählen gerade? Neue kommen mit dem Wachstum dazu. */
+export function activeNeeds(s: GameState): Need[] {
+  const out: Need[] = ['food', 'water'];
+  if (citizens(s) >= 30 || s.settlement >= 2) out.push('safety');
+  if (s.settlement >= 2 || citizensByClass(s).craftsman >= 20) out.push('fun');
+  return out;
 }
 
-export function buildingRate(s: GameState, b: Building): number {
-  const d = BUILDINGS[b.type];
-  return baseProduction(s, b) * (d.workers > 0 ? workRatio(s) : 1);
+/** Zufriedenheit 0..1: Mittel der aktiven Bedürfnisse. */
+export function satisfaction(s: GameState): number {
+  const act = activeNeeds(s);
+  return act.reduce((a, n) => a + s.happy[n], 0) / act.length;
 }
 
-export function productionRates(s: GameState): ResourceMap {
-  const r = emptyResources();
-  const ratio = workRatio(s);
+/** Faktor auf Produktion und Steuern: 80 % bis 120 %. */
+export function happyFactor(s: GameState): number {
+  return 0.8 + 0.4 * satisfaction(s);
+}
+
+/** Ist dieses Haus von einem Gebäude versorgt, das das Bedürfnis erfüllt? */
+export function covered(s: GameState, house: Building, need: Need): boolean {
+  return s.buildings.some((b) => {
+    const sv = BUILDINGS[b.type].serves;
+    return sv?.need === need && Math.max(Math.abs(b.x - house.x), Math.abs(b.y - house.y)) <= sv.radius;
+  });
+}
+
+/** Anteil der Bürger, deren Haus versorgt ist. */
+function coverage(s: GameState, need: Need): number {
+  let all = 0, ok = 0;
   for (const b of s.buildings) {
-    const d = BUILDINGS[b.type];
-    if (d.produces) r[d.produces.res] += baseProduction(s, b) * (d.workers > 0 ? ratio : 1);
+    if (b.type !== 'house') continue;
+    const n = housingOf(b);
+    all += n;
+    if (covered(s, b, need)) ok += n;
   }
-  r.gold += citizens(s) * GOLD_PER_CITIZEN;
+  return all === 0 ? 1 : ok / all;
+}
+
+/** Was fehlt einem Haus für den Aufstieg auf die nächste Stufe? */
+export function ascentMissing(s: GameState, b: Building): Need[] {
+  if (b.type !== 'house') return [];
+  const next = b.level + 1;
+  const missing: Need[] = [];
+  if (next >= 3) {
+    if (s.happy.food < 0.8) missing.push('food');
+    if (!covered(s, b, 'water')) missing.push('water');
+    if (!covered(s, b, 'safety')) missing.push('safety');
+  }
+  if (next >= 5 && !covered(s, b, 'fun')) missing.push('fun');
+  return missing;
+}
+
+/* ---------------- Produktion ---------------- */
+
+export interface BonusPart {
+  label: string;
+  pct: number;
+}
+
+/** Nachbarschaftsboni eines Gebäudes, aufgeschlüsselt (8 Nachbarfelder). */
+export function neighborBonusParts(s: GameState, type: BuildingType, x: number, y: number): BonusPart[] {
+  const d = BUILDINGS[type];
+  const parts: BonusPart[] = [];
+  for (const rule of d.neighborBonus ?? []) {
+    let n = 0;
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        if (rule.terrain && tileAt(s, x + dx, y + dy)?.terrain === rule.terrain) n++;
+        if (rule.type && buildingAt(s, x + dx, y + dy)?.type === rule.type) n++;
+      }
+    const pct = Math.min(rule.max, n * rule.pct);
+    if (pct > 0) parts.push({ label: rule.type ?? rule.terrain!, pct });
+  }
+  if (type === 'house') {
+    let noisy = false;
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++) {
+        const nb = (dx || dy) && buildingAt(s, x + dx, y + dy);
+        if (nb && BUILDINGS[nb.type].noisy) noisy = true;
+      }
+    if (noisy) parts.push({ label: 'noise', pct: -NOISE_PENALTY * 100 });
+  }
+  return parts;
+}
+
+export function neighborBonus(s: GameState, type: BuildingType, x: number, y: number): number {
+  return neighborBonusParts(s, type, x, y).reduce((a, p) => a + p.pct, 0) / 100;
+}
+
+function researchProd(s: GameState, type: BuildingType): number {
+  return effectPct(s, (e) => (e.kind === 'prod' && e.types.includes(type) ? e.pct : 0)) / 100;
+}
+
+function levelFactor(b: Building) {
+  return PROD_GROWTH ** (b.level - 1);
+}
+
+/** Produktion je Sekunde bei vollem Nachschub, mit allen Boni. */
+export function outputRate(s: GameState, b: Building, res: Resource): number {
+  const d = BUILDINGS[b.type];
+  const p = d.produces?.find((q) => q.res === res);
+  if (!p) return 0;
+  let r = p.perSec * levelFactor(b);
+  if (d.terrainBonus && tileAt(s, b.x, b.y)?.terrain === d.terrainBonus.terrain) r *= d.terrainBonus.factor;
+  r *= 1 + neighborBonus(s, b.type, b.x, b.y) + researchProd(s, b.type);
+  if (d.workers > 0) r *= workRatio(s);
+  if (b.type !== 'castle') r *= happyFactor(s);
   return r;
 }
+
+export function inputRate(s: GameState, b: Building, res: Resource): number {
+  const d = BUILDINGS[b.type];
+  const c = d.consumes?.find((q) => q.res === res);
+  if (!c) return 0;
+  return c.perSec * levelFactor(b) * (d.workers > 0 ? workRatio(s) : 1) * happyFactor(s);
+}
+
+/** Steuern eines Hauses (oder der Burg) pro Sekunde. */
+export function taxRate(s: GameState, b: Building): number {
+  const n = housingOf(b);
+  if (!n) return 0;
+  let r = n * GOLD_PER_CITIZEN[classOf(b)];
+  if (b.type === 'house') r *= 1 + neighborBonus(s, 'house', b.x, b.y);
+  r *= 1 + effectPct(s, (e) => (e.kind === 'gold' ? e.pct : 0)) / 100;
+  return r * happyFactor(s);
+}
+
+export function foodDemand(s: GameState): number {
+  return citizens(s) * FOOD_PER_CITIZEN;
+}
+
+/** Grobe Raten für die Anzeige (ohne Nachschub-Engpässe). */
+export function productionRates(s: GameState): ResourceMap {
+  const r = emptyResources();
+  for (const b of s.buildings) {
+    const d = BUILDINGS[b.type];
+    const f = lastRun.get(b.id) ?? 1;
+    for (const p of d.produces ?? []) r[p.res] += outputRate(s, b, p.res) * f;
+    for (const c of d.consumes ?? []) r[c.res] -= inputRate(s, b, c.res) * f;
+    r.gold += taxRate(s, b);
+  }
+  // Essen: erst Fisch, dann Brot (Handwerker und Adlige wollen Brot)
+  const plan = foodPlan(s, 1, s.resources.fish + 1e9, s.resources.bread + 1e9);
+  r.fish -= plan.fish;
+  r.bread -= plan.bread;
+  return r;
+}
+
+/** Wie stark ein Gebäude im letzten Takt arbeiten konnte (0..1), für die Anzeige. */
+export const lastRun = new Map<number, number>();
+
+function foodPlan(s: GameState, dt: number, fish: number, bread: number) {
+  const cls = citizensByClass(s);
+  const needBread = (cls.craftsman + cls.noble) * FOOD_PER_CITIZEN * dt;
+  const needAny = cls.peasant * FOOD_PER_CITIZEN * dt;
+  const b1 = Math.min(bread, needBread);
+  const f1 = Math.min(fish, needAny);
+  const b2 = Math.min(bread - b1, needAny - f1);
+  const want = needBread + needAny;
+  return { fish: f1, bread: b1 + b2, met: want > 0 ? (b1 + f1 + b2) / want : 1 };
+}
+
+/* ---------------- Kosten und Aktionen ---------------- */
 
 function scaleCost(c: Cost, f: number): Cost {
   const out: Cost = {};
@@ -100,12 +286,17 @@ function scaleCost(c: Cost, f: number): Cost {
 
 export function buildCost(s: GameState, type: BuildingType): Cost {
   const count = s.buildings.filter((b) => b.type === type).length;
-  return scaleCost(BUILDINGS[type].cost, COPY_GROWTH ** count);
+  let f = (BUILDINGS[type].copyGrowth ?? COPY_GROWTH) ** count;
+  if (type === 'house') f *= 1 - effectPct(s, (e) => (e.kind === 'cost' && e.target === 'house' ? e.pct : 0)) / 100;
+  return scaleCost(BUILDINGS[type].cost, f);
 }
 
-export function upgradeCost(b: Building): Cost {
-  const growth = b.type === 'castle' ? CASTLE_GROWTH : COST_GROWTH;
-  return scaleCost(BUILDINGS[b.type].upgradeCost, growth ** (b.level - 1));
+export function upgradeCost(b: Building, s?: GameState): Cost {
+  const d = BUILDINGS[b.type];
+  if (d.levelCosts) return d.levelCosts[b.level - 1] ?? {};
+  let f = COST_GROWTH ** (b.level - 1);
+  if (s) f *= 1 - effectPct(s, (e) => (e.kind === 'cost' && e.target === 'upgrade' ? e.pct : 0)) / 100;
+  return scaleCost(d.upgradeCost, f);
 }
 
 export function canAfford(s: GameState, c: Cost): boolean {
@@ -116,21 +307,36 @@ function pay(s: GameState, c: Cost) {
   for (const k of RESOURCES) s.resources[k] -= c[k] ?? 0;
 }
 
-export type PlaceProblem = 'occupied' | 'terrain' | 'neighbor' | 'outside' | null;
+export function give(s: GameState, c: Cost) {
+  for (const k of RESOURCES) s.resources[k] += c[k] ?? 0;
+}
+
+export type LockReason = { craftsmen: number } | { settlement: number } | null;
+
+export function lockedBy(s: GameState, type: BuildingType): LockReason {
+  const u = BUILDINGS[type].unlock;
+  if (!u) return null;
+  if (u.settlement && s.settlement < u.settlement) return { settlement: u.settlement };
+  if (u.craftsmen && citizensByClass(s).craftsman < u.craftsmen) return { craftsmen: u.craftsmen };
+  return null;
+}
+
+export type PlaceProblem = 'occupied' | 'terrain' | 'neighbor' | 'outside' | 'locked' | 'unowned' | null;
 
 /** Darf dieses Gebäude hier stehen? (Rohstoffe werden nicht geprüft.) */
 export function placeProblem(s: GameState, type: BuildingType, x: number, y: number): PlaceProblem {
   const t = tileAt(s, x, y);
   if (!t) return 'outside';
+  if (!isOwned(s, x, y)) return 'unowned';
   if (buildingAt(s, x, y)) return 'occupied';
-  const d = BUILDINGS[type];
+  const d: BuildingDef = BUILDINGS[type];
   if (!d.terrain.includes(t.terrain)) return 'terrain';
-  if (d.needsNeighbor && !NEIGHBORS4.some(([dx, dy]) => tileAt(s, x + dx, y + dy)?.terrain === d.needsNeighbor))
-    return 'neighbor';
+  if (d.needsNeighbor && !NEIGHBORS4.some(([dx, dy]) => tileAt(s, x + dx, y + dy)?.terrain === d.needsNeighbor)) return 'neighbor';
+  if (lockedBy(s, type)) return 'locked';
   return null;
 }
 
-export type ActionResult = { ok: true; building: Building } | { ok: false; reason: string };
+export type ActionResult = { ok: true; building?: Building } | { ok: false; reason: string };
 
 export function build(s: GameState, type: BuildingType, x: number, y: number): ActionResult {
   if (!BUILDINGS[type].buildable) return { ok: false, reason: 'notBuildable' };
@@ -151,36 +357,224 @@ export function levelLimit(s: GameState, b: Building): number {
   return b.type === 'castle' ? max : Math.min(max, castleLevel(s));
 }
 
+export function upgradeProblem(s: GameState, b: Building): string | null {
+  if (b.level >= BUILDINGS[b.type].maxLevel) return 'max';
+  if (b.level >= levelLimit(s, b)) return 'castle';
+  if (ascentMissing(s, b).length) return 'needs';
+  if (!canAfford(s, upgradeCost(b, s))) return 'money';
+  return null;
+}
+
 export function upgrade(s: GameState, id: number): ActionResult {
   const b = s.buildings.find((x) => x.id === id);
   if (!b) return { ok: false, reason: 'missing' };
-  if (b.level >= BUILDINGS[b.type].maxLevel) return { ok: false, reason: 'max' };
-  if (b.level >= levelLimit(s, b)) return { ok: false, reason: 'castle' };
-  const c = upgradeCost(b);
-  if (!canAfford(s, c)) return { ok: false, reason: 'money' };
-  pay(s, c);
+  const p = upgradeProblem(s, b);
+  if (p) return { ok: false, reason: p };
+  pay(s, upgradeCost(b, s));
   b.level++;
   s.stats.upgrades++;
   return { ok: true, building: b };
 }
 
+/* ---------------- Forschung ---------------- */
+
+export function researchAvailable(s: GameState): boolean {
+  return castleLevel(s) >= RESEARCH_CASTLE_LEVEL;
+}
+
+export function researchProblem(s: GameState, id: string): string | null {
+  const r = researchById(id);
+  if (!r) return 'missing';
+  if (!researchAvailable(s)) return 'castle';
+  if (s.research.done.includes(id)) return 'done';
+  if (s.research.current) return 'busy';
+  if (r.requires && !s.research.done.includes(r.requires)) return 'requires';
+  if (!canAfford(s, r.cost)) return 'money';
+  return null;
+}
+
+export function startResearch(s: GameState, id: string): ActionResult {
+  const p = researchProblem(s, id);
+  if (p) return { ok: false, reason: p };
+  const r = researchById(id);
+  pay(s, r.cost);
+  s.research.current = { id, endsAt: s.simTime + r.time };
+  return { ok: true };
+}
+
+/* ---------------- Land ---------------- */
+
+export function landCost(s: GameState): Cost {
+  const c = landCostBase(s.owned.length - startBlocks().length);
+  const off = effectPct(s, (e) => (e.kind === 'cost' && e.target === 'land' ? e.pct : 0)) / 100;
+  return scaleCost(c, 1 - off);
+}
+
+export function landTime(s: GameState): number {
+  const t = landTimeBase(s.owned.length - startBlocks().length);
+  return Math.round(t * (1 - effectPct(s, (e) => (e.kind === 'settlers' ? e.pct : 0)) / 100));
+}
+
+export function landProblem(s: GameState, block: number): string | null {
+  const r = landBuyable(s, block);
+  if (r) return r;
+  if (s.expedition) return 'busy';
+  if (!canAfford(s, landCost(s))) return 'money';
+  return null;
+}
+
+export function sendSettlers(s: GameState, block: number): ActionResult {
+  const p = landProblem(s, block);
+  if (p) return { ok: false, reason: p };
+  pay(s, landCost(s));
+  s.expedition = { block, endsAt: s.simTime + landTime(s) };
+  return { ok: true };
+}
+
+/* ---------------- Siedlungsstufe ---------------- */
+
+export const SETTLEMENT_GOALS = [
+  null,
+  null,
+  { citizens: 80, castle: 3, craftsmen: 20, nobles: 0 },
+  { citizens: 250, castle: 5, craftsmen: 60, nobles: 30 },
+] as const;
+
+export function settlementProgress(s: GameState) {
+  const goal = SETTLEMENT_GOALS[s.settlement + 1];
+  if (!goal) return null;
+  const cls = citizensByClass(s);
+  return {
+    level: s.settlement + 1,
+    parts: [
+      { key: 'citizens', have: citizens(s), need: goal.citizens },
+      { key: 'castle', have: castleLevel(s), need: goal.castle },
+      { key: 'craftsmen', have: cls.craftsman, need: goal.craftsmen },
+      ...(goal.nobles ? [{ key: 'nobles', have: cls.noble, need: goal.nobles }] : []),
+    ],
+  };
+}
+
+/* ---------------- Berater ---------------- */
+
+/** Baumeister-Berater: baut nach Prioritätenliste aus, lässt aber eine Reserve im Lager. */
+function builderAdvisor(s: GameState) {
+  const reserve = cap(s) * 0.2;
+  for (const type of s.advisors.builder.priority) {
+    const list = s.buildings.filter((b) => b.type === type).sort((a, b) => a.level - b.level);
+    for (const b of list) {
+      if (b.level >= levelLimit(s, b) || ascentMissing(s, b).length) continue;
+      const c = upgradeCost(b, s);
+      if (RESOURCES.every((k) => !c[k] || s.resources[k] - c[k]! >= reserve)) {
+        upgrade(s, b.id);
+        return;
+      }
+    }
+  }
+}
+
+/* ---------------- Takt ---------------- */
+
+/** Ereignisse eines Schritts, z. B. für Meldungen in der Oberfläche. */
+export interface StepEvents {
+  research?: string;
+  land?: number;
+  settlement?: number;
+  questsReady?: boolean;
+  autoUpgrades?: number;
+  autoClaims?: number;
+}
+
 /**
  * Ein Simulationsschritt über dt Sekunden. Wird im Spiel im festen Takt und
  * in der Offline-Nachrechnung mit großen Schritten aufgerufen.
- * Gibt zurück, was in diesem Schritt hinzukam.
+ * Offline (offline = true) passiert nur Gutes: Die Zufriedenheit sinkt nie.
  */
-export function step(s: GameState, dt: number): ResourceMap {
-  const rates = productionRates(s);
+export function step(s: GameState, dt: number, offline = false, ev: StepEvents = {}): ResourceMap {
+  const before = { ...s.resources };
   const limit = cap(s);
-  const gained = emptyResources();
-  for (const k of RESOURCES) {
-    const before = s.resources[k];
-    // Über der Grenze (z. B. durch Beute) wird nichts weggenommen, nur nichts mehr dazu.
-    const after = before >= limit ? before : Math.min(limit, before + rates[k] * dt);
-    s.resources[k] = after;
-    gained[k] = after - before;
-    s.stats.produced[k] += gained[k];
+  // Produktion entlang der Ketten
+  const order = [...s.buildings].sort((a, b) => PRODUCTION_ORDER.indexOf(a.type) - PRODUCTION_ORDER.indexOf(b.type));
+  for (const b of order) {
+    const d = BUILDINGS[b.type];
+    if (!d.produces) continue;
+    let f = 1;
+    for (const c of d.consumes ?? []) {
+      const need = inputRate(s, b, c.res) * dt;
+      if (need > 0) f = Math.min(f, s.resources[c.res] / need);
+    }
+    // Volles Lager: nichts mehr herstellen und nichts verbrauchen
+    for (const p of d.produces) {
+      const out = outputRate(s, b, p.res) * dt;
+      if (out > 0) f = Math.min(f, Math.max(0, limit - s.resources[p.res]) / out);
+    }
+    f = Math.max(0, Math.min(1, f));
+    lastRun.set(b.id, f);
+    for (const c of d.consumes ?? []) s.resources[c.res] = Math.max(0, s.resources[c.res] - inputRate(s, b, c.res) * dt * f);
+    for (const p of d.produces) s.resources[p.res] += outputRate(s, b, p.res) * dt * f;
+  }
+  // Steuern
+  let tax = 0;
+  for (const b of s.buildings) tax += taxRate(s, b);
+  if (s.resources.gold < limit) s.resources.gold = Math.min(limit, s.resources.gold + tax * dt);
+
+  // Essen (offline essen die Bürger nichts vom Vorrat: niemand verliert etwas, während er weg ist)
+  const plan = foodPlan(s, dt, s.resources.fish, s.resources.bread);
+  if (!offline) {
+    s.resources.fish -= plan.fish;
+    s.resources.bread -= plan.bread;
+  }
+
+  // Bedürfnisse: online gleiten sie langsam, offline sinken sie nie
+  const target: Record<Need, number> = { food: plan.met, water: coverage(s, 'water'), safety: coverage(s, 'safety'), fun: coverage(s, 'fun') };
+  const k = Math.min(1, dt / 30);
+  for (const n of NEEDS) {
+    const next = n === 'food' ? s.happy.food + (target.food - s.happy.food) * k : target[n];
+    s.happy[n] = offline ? Math.max(s.happy[n], next) : next;
+  }
+
+  for (const r of RESOURCES) {
+    const g = s.resources[r] - before[r];
+    if (g > 0) s.stats.produced[r] += g;
   }
   s.simTime += dt;
+
+  // Forschung
+  const cur = s.research.current;
+  if (cur && s.simTime >= cur.endsAt) {
+    s.research.done.push(cur.id);
+    s.research.current = null;
+    ev.research = cur.id;
+  }
+  // Siedler
+  const ex = s.expedition;
+  if (ex && s.simTime >= ex.endsAt) {
+    if (!s.owned.includes(ex.block)) s.owned.push(ex.block);
+    s.stats.landBought++;
+    s.expedition = null;
+    ev.land = ex.block;
+  }
+  // Siedlungsstufe (steigt nur)
+  const prog = settlementProgress(s);
+  if (prog && prog.parts.every((p) => p.have >= p.need)) {
+    s.settlement = prog.level;
+    ev.settlement = prog.level;
+  }
+  // Aufträge
+  checkQuests(s, ev);
+  // Berater
+  s.advisors.timer += dt;
+  if (s.advisors.timer >= ADVISOR_INTERVAL) {
+    s.advisors.timer %= ADVISOR_INTERVAL;
+    if (s.advisors.builder.on && hasAdvisor(s, 'builder')) {
+      const n = s.stats.upgrades;
+      builderAdvisor(s);
+      if (s.stats.upgrades > n) ev.autoUpgrades = (ev.autoUpgrades ?? 0) + 1;
+    }
+  }
+  const gained = emptyResources();
+  for (const r of RESOURCES) gained[r] = s.resources[r] - before[r];
   return gained;
 }
+
+export { blockOf, RESEARCH };

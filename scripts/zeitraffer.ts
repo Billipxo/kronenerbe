@@ -1,124 +1,250 @@
 /**
  * Zeitraffer: spielt einen Run mit einem einfachen Bot durch und gibt die wichtigsten Kurven aus.
- * Nutzt genau dieselbe Spiellogik wie das Spiel (step, catchUp, build, upgrade).
+ * Nutzt genau dieselbe Spiellogik wie das Spiel (step, catchUp, build, upgrade, …).
  *
  *   npm run zeitraffer            → typischer Spieler: 5 kurze Besuche à 3 Min. + 1 × 30 Min. pro Tag
- *   npm run zeitraffer -- aktiv   → nur aktive Stunde zum Vergleich gegen eine Stunde offline
+ *   npm run zeitraffer -- aktiv   → eine Stunde aktiv gegen eine Stunde offline
  */
-import { BUILD_MENU } from '../src/game/buildings';
+import { writeFileSync } from 'node:fs';
+import { exportCode } from '../src/save/backup';
+import { BUILD_MENU, BUILDINGS } from '../src/game/buildings';
+import { BLOCK, blockXY, frontierBlocks } from '../src/game/land';
 import { catchUp } from '../src/game/offline';
+import { claimQuest, currentEmpire, questDone } from '../src/game/quests';
+import { RESEARCH } from '../src/game/research';
 import {
-  build, buildCost, canAfford, castleLevel, citizens, levelLimit, newGame, placeProblem, productionRates, step, TICK, upgrade, upgradeCost, workersNeeded,
+  activeNeeds, build, buildCost, canAfford, cap, castleLevel, citizens, citizensByClass, covered, landProblem, lockedBy,
+  neighborBonus, newGame, placeProblem, productionRates, researchProblem, satisfaction, settlementProgress, sendSettlers, startResearch, step,
+  TICK, tileAt, upgrade, upgradeCost, upgradeProblem, workersNeeded,
 } from '../src/game/sim';
-import type { BuildingType, GameState } from '../src/game/types';
+import type { BuildingType, GameState, Need, Resource } from '../src/game/types';
 import { RESOURCES } from '../src/game/types';
 
 const seed = Number(process.env.SEED ?? 12345);
 const H = 3600;
+const sum = (c: Record<string, number | undefined>) => Object.values(c).reduce<number>((a, b) => a + (b ?? 0), 0);
 
-/** Ein einfacher, vernünftiger Spieler: Häuser, wenn Arbeiter fehlen; sonst den knappsten Rohstoff stärken; Burg ausbauen. */
-function botAct(s: GameState): boolean {
-  const castle = s.buildings.find((b) => b.type === 'castle')!;
-  if (castle.level < 5 && canAfford(s, upgradeCost(castle)) && s.buildings.length >= 4 + castle.level * 3) return upgrade(s, castle.id).ok;
-  const want: BuildingType[] = [];
-  if (workersNeeded(s) + 2 > citizens(s)) want.push('house');
-  const rates = productionRates(s);
-  const order = (['woodcutter', 'farm', 'quarry', 'fisher'] as BuildingType[]).sort((a, b) => {
-    const ra = { woodcutter: rates.wood, farm: rates.wheat, quarry: rates.stone, fisher: rates.fish }[a as 'farm'] ?? 0;
-    const rb = { woodcutter: rates.wood, farm: rates.wheat, quarry: rates.stone, fisher: rates.fish }[b as 'farm'] ?? 0;
-    return ra - rb;
-  });
-  want.push(...order);
-  for (const t of want) {
-    if (!BUILD_MENU.includes(t) || !canAfford(s, buildCost(s, t))) continue;
-    const spot = bestSpot(s, t);
-    if (spot && build(s, t, spot[0], spot[1]).ok) return true;
-  }
-  // Sonst ausbauen, was am wenigsten kostet
-  const ups = s.buildings
-    .filter((b) => b.type !== 'castle' && b.type !== 'well' && b.level < levelLimit(s, b))
-    .sort((a, b) => sum(upgradeCost(a)) - sum(upgradeCost(b)));
-  for (const b of ups) if (canAfford(s, upgradeCost(b))) return upgrade(s, b.id).ok;
-  return false;
-}
-/** Häuser und Felder nicht auf Plätze stellen, die Holzfäller, Steinbruch oder Fischer brauchen. */
+const PRODUCER: [BuildingType, Resource, number][] = [
+  ['woodcutter', 'wood', 1],
+  ['quarry', 'stone', 0.6],
+  ['farm', 'wheat', 0.5],
+  ['fisher', 'fish', 0.4],
+  ['mill', 'flour', 0.25],
+  ['bakery', 'bread', 0.25],
+  ['mine', 'ore', 0.2],
+  ['smelter', 'iron', 0.1],
+  ['smithy', 'weapons', 0.05],
+];
+const SERVICE: Partial<Record<Need, BuildingType>> = { water: 'well', safety: 'guardhouse', fun: 'tavern' };
+
+const houses = (s: GameState) => s.buildings.filter((b) => b.type === 'house');
+
 function bestSpot(s: GameState, t: BuildingType): [number, number] | null {
   let best: [number, number] | null = null;
   let bestScore = -Infinity;
+  const sv = BUILDINGS[t].serves;
   for (let y = 0; y < s.size; y++)
     for (let x = 0; x < s.size; x++) {
       if (placeProblem(s, t, x, y)) continue;
-      const near = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => s.tiles[(y + dy) * s.size + x + dx]?.terrain);
-      let score = -near.filter((n) => n === 'forest' || n === 'mountain' || n === 'water').length;
-      if (t === 'farm' && s.tiles[y * s.size + x].terrain === 'fertile') score += 3;
-      if (t === 'quarry' || t === 'woodcutter' || t === 'fisher') score = -score;
+      const near = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => tileAt(s, x + dx, y + dy)?.terrain);
+      const nat = near.filter((n) => n === 'forest' || n === 'mountain' || n === 'water').length;
+      let score = 0;
+      if (t === 'quarry' || t === 'woodcutter' || t === 'fisher') score = nat;
+      else score = -nat;
+      if (t === 'farm' && tileAt(s, x, y)!.terrain === 'fertile') score += 3;
+      score += neighborBonus(s, t, x, y) * 10;
+      if (t === 'house') {
+        for (const n of ['water', 'safety', 'fun'] as Need[])
+          if (covered(s, { id: 0, type: 'house', x, y, level: 1 }, n)) score += 3;
+      }
+      if (sv) {
+        for (const h of houses(s))
+          if (Math.max(Math.abs(h.x - x), Math.abs(h.y - y)) <= sv.radius && !covered(s, h, sv.need)) score += 2;
+      }
       if (score > bestScore) [bestScore, best] = [score, [x, y]];
     }
   return best;
 }
-const sum = (c: Record<string, number | undefined>) => Object.values(c).reduce<number>((a, b) => a + (b ?? 0), 0);
 
-/** Aktive Zeit: alle 20 Sekunden handelt der Bot (ein entspannter Spieler). */
+function tryBuild(s: GameState, t: BuildingType) {
+  if (!BUILD_MENU.includes(t) || lockedBy(s, t) || !canAfford(s, buildCost(s, t))) return false;
+  const spot = bestSpot(s, t);
+  return !!spot && build(s, t, spot[0], spot[1]).ok;
+}
+
+/** Ein vernünftiger, entspannter Spieler. Gibt true zurück, wenn er etwas getan hat. */
+function botAct(s: GameState): boolean {
+  // Aufträge einsammeln
+  const g = currentEmpire(s);
+  if (g && questDone(s, g) && claimQuest(s, -1)) return true;
+  for (let i = 0; i < s.quests.slots.length; i++) {
+    const sl = s.quests.slots[i];
+    if ('quest' in sl && questDone(s, sl.quest) && claimQuest(s, i)) return true;
+  }
+  const castle = s.buildings.find((b) => b.type === 'castle')!;
+  if (!upgradeProblem(s, castle) && s.buildings.length >= 4 + castle.level * 3) return upgrade(s, castle.id).ok;
+  // Burg-Ausbau passt nicht ins Lager → Lagerhaus
+  const cc = upgradeCost(castle, s);
+  if (castle.level < 5 && RESOURCES.some((k) => (cc[k] ?? 0) > cap(s)) && tryBuild(s, 'storehouse')) return true;
+  if (!s.research.current) for (const r of RESEARCH) if (!researchProblem(s, r.id)) return startResearch(s, r.id).ok;
+  // Bedürfnisse: Versorgungsgebäude dort, wo Häuser unversorgt sind
+  for (const n of activeNeeds(s)) {
+    const t = SERVICE[n];
+    if (t && houses(s).some((h) => !covered(s, h, n)) && tryBuild(s, t)) return true;
+  }
+  const prog = settlementProgress(s);
+  const wantPeople = prog && citizens(s) < prog.parts[0].need;
+  if ((workersNeeded(s) + 2 > citizens(s) || (wantPeople && reserveOk(s, buildCost(s, 'house')))) && tryBuild(s, 'house')) return true;
+  // Neues Land, wenn kaum Platz bleibt
+  const free = bestSpot(s, 'house') ? countFree(s) : 0;
+  const needMountain = !lockedBy(s, 'mine') && !s.buildings.some((b) => b.type === 'mine') && !bestSpot(s, 'mine');
+  if ((free < 6 || needMountain) && !s.expedition) {
+    const score = (b: number) => meadows(s, b) + (needMountain ? terrainCount(s, b, 'mountain') * 10 : 0);
+    const blocks = frontierBlocks(s).filter((b) => !landProblem(s, b)).sort((a, b) => score(b) - score(a));
+    if (blocks.length && sendSettlers(s, blocks[0]).ok) return true;
+  }
+  // Erst je einen der Grundbetriebe, dann den knappsten Rohstoff stärken
+  for (const t of ['woodcutter', 'farm', 'quarry', 'fisher', 'mill', 'bakery'] as BuildingType[])
+    if (!s.buildings.some((b) => b.type === t) && !lockedBy(s, t)) return tryBuild(s, t);
+  const rates = productionRates(s);
+  const order = PRODUCER.filter(([t]) => !lockedBy(s, t) && (BUILDINGS[t].consumes ?? []).every((c) => rates[c.res] > 0 || s.resources[c.res] > 50)).sort((a, b) => rates[a[1]] / a[2] - rates[b[1]] / b[2]);
+  for (const [t] of order) if (tryBuild(s, t)) return true;
+  // Sonst ausbauen, was am wenigsten kostet
+  const ups = s.buildings
+    .filter((b) => b.type !== 'castle' && !upgradeProblem(s, b))
+    .sort((a, b) => sum(upgradeCost(a, s)) - sum(upgradeCost(b, s)));
+  if (ups.length && reserveOk(s, upgradeCost(ups[0], s))) return upgrade(s, ups[0].id).ok;
+  return false;
+}
+
+/** Nicht alles für Kleinkram ausgeben, wenn die Burg als Nächstes dran ist. */
+function reserveOk(s: GameState, c: Record<string, number | undefined>) {
+  const castle = s.buildings.find((b) => b.type === 'castle')!;
+  if (castle.level >= 5) return true;
+  const cc = upgradeCost(castle, s);
+  return RESOURCES.every((k) => !cc[k] || s.resources[k] - (c[k] ?? 0) >= Math.min(cc[k]!, cap(s)) * 0.5 || !c[k]);
+}
+
+function countFree(s: GameState) {
+  let n = 0;
+  for (let y = 0; y < s.size; y++) for (let x = 0; x < s.size; x++) if (!placeProblem(s, 'house', x, y)) n++;
+  return n;
+}
+function terrainCount(s: GameState, b: number, terrain: string) {
+  const [bx, by] = blockXY(b);
+  let n = 0;
+  for (let y = 0; y < BLOCK; y++) for (let x = 0; x < BLOCK; x++) if (tileAt(s, bx * BLOCK + x, by * BLOCK + y)!.terrain === terrain) n++;
+  return n;
+}
+function meadows(s: GameState, b: number) {
+  const [bx, by] = blockXY(b);
+  let n = 0;
+  for (let y = 0; y < BLOCK; y++) for (let x = 0; x < BLOCK; x++) {
+    const t = tileAt(s, bx * BLOCK + x, by * BLOCK + y)!;
+    if ((t.terrain === 'meadow' || t.terrain === 'fertile') && !t.river) n++;
+  }
+  return n;
+}
+
+let tAt = 0;
+const milestones: Record<string, number> = {};
+function mark(s: GameState) {
+  const key = (k: string, ok: boolean) => { if (ok && milestones[k] === undefined) milestones[k] = tAt; };
+  key('Kette läuft (Mehl)', s.stats.produced.flour > 0);
+  key('Burg 2', castleLevel(s) >= 2);
+  key('Burg 3', castleLevel(s) >= 3);
+  key('Stadt', s.settlement >= 2);
+  key('Burg 5', castleLevel(s) >= 5);
+  key('Königreich', s.settlement >= 3);
+}
+
+/** Aktive Zeit: alle 20 Sekunden handelt der Bot. */
 function playActive(s: GameState, seconds: number) {
   for (let t = 0; t < seconds; t += TICK) {
     step(s, TICK);
     s.lastSeen += TICK * 1000;
-    if (Math.round(t / TICK) % Math.round(20 / TICK) === 0) while (botAct(s));
+    tAt += TICK;
+    if (Math.round(t / TICK) % Math.round(20 / TICK) === 0) {
+      for (let i = 0; i < 20 && botAct(s); i++);
+      mark(s);
+    }
+  }
+}
+function away(s: GameState, seconds: number) {
+  catchUp(s, s.lastSeen + seconds * 1000);
+  tAt += seconds;
+  mark(s);
+}
+
+function typicalDay(s: GameState, days: number) {
+  if (s.simTime === 0) playActive(s, 30 * 60);
+  for (let d = 0; d < days; d++) {
+    for (let v = 0; v < 5; v++) {
+      away(s, 3 * H);
+      playActive(s, 3 * 60);
+    }
+    away(s, 6 * H);
+    playActive(s, 30 * 60);
+    away(s, 1.5 * H);
   }
 }
 
-function value(s: GameState) {
-  return RESOURCES.reduce((a, k) => a + s.resources[k], 0) + s.buildings.length * 0; // grobe Summe
-}
-
 function line(label: string, s: GameState) {
-  const r = productionRates(s);
-  const res = RESOURCES.map((k) => `${k} ${Math.floor(s.resources[k])}`.padEnd(12)).join('');
-  const rate = RESOURCES.map((k) => (r[k] * 60).toFixed(0)).join('/');
+  const c = citizensByClass(s);
+  const res = (['wood', 'stone', 'gold', 'fish', 'bread', 'iron'] as Resource[]).map((k) => `${k} ${Math.floor(s.resources[k])}`.padEnd(11)).join('');
   console.log(
-    `${label.padEnd(8)} Gebäude ${String(s.buildings.length - 2).padStart(2)}  Burg ${castleLevel(s)}  Bürger ${String(citizens(s)).padStart(3)}  ${res} pro Min ${rate}`,
+    `${label.padEnd(8)} Geb. ${String(s.buildings.length).padStart(3)}  Burg ${castleLevel(s)}  Stufe ${s.settlement}  Land ${s.owned.length}  ` +
+      `Bürger ${String(citizens(s)).padStart(3)} (${c.peasant}/${c.craftsman}/${c.noble})  Zufr. ${Math.round(satisfaction(s) * 100)}%  ` +
+      `Forsch. ${s.research.done.length}  Auftr. ${s.stats.questsDone}  ${res}`,
   );
 }
+const fmtT = (t: number) => (t < 2 * H ? `${Math.round(t / 60)} Min` : t < 48 * H ? `${(t / H).toFixed(1)} Std` : `${(t / 86400).toFixed(1)} Tage`);
 
 const mode = process.argv[2] ?? 'typisch';
 const checks: [string, boolean][] = [];
 
 if (mode === 'aktiv') {
-  // Vergleich: 1 Stunde aktiv vs. 1 Stunde offline, ab einem gleichen Stand nach 30 Min. Spiel.
+  // Vergleich ab einem Stand nach einem typischen ersten Tag (nicht ganz am Anfang, wo jedes Gebäude viel ausmacht).
   const base = newGame(seed, 0);
-  playActive(base, 10 * 60);
+  typicalDay(base, Number(process.env.TAGE ?? 1));
+  // Wie ein Spieler, der vor dem Weggehen seine Vorräte ausgibt: Lager auf ein Drittel leeren, damit es nicht gleich voll ist.
+  for (const k of RESOURCES) base.resources[k] = Math.min(base.resources[k], cap(base) / 3);
   const a = structuredClone(base);
   const b = structuredClone(base);
-  const v0 = value(base);
   playActive(a, H);
   catchUp(b, b.lastSeen + H * 1000);
-  const ga = value(a) + a.stats.produced.wood * 0 - v0;
-  const pa = sum(a.stats.produced) - sum(base.stats.produced);
-  const pb = sum(b.stats.produced) - sum(base.stats.produced);
-  console.log(`Produziert in 1 h aktiv: ${pa.toFixed(0)}, offline: ${pb.toFixed(0)}, Faktor ${(pa / pb).toFixed(2)} (Ziel 2–3)`);
-  void ga;
-  // In Etappe 1 gibt es noch keine Nachbarschaftsboni, Kämpfe oder Ereignisse: der Faktor ist nur zur Info.
-  console.log('  (Info: Der Zielwert wird ab Etappe 2 und 3 geprüft.)');
+  const gold = (x: GameState) => sum(x.stats.produced) - sum(base.stats.produced);
+  const f = gold(a) / gold(b);
+  console.log(`Produziert in 1 Std. aktiv: ${gold(a).toFixed(0)}, offline: ${gold(b).toFixed(0)}, Faktor ${f.toFixed(2)} (Ziel 2–3)`);
+  checks.push(['Aktiv bringt etwa 2–3 × so viel wie offline', f >= 1.8 && f <= 3.5]);
 } else {
   const s = newGame(seed, 0);
-  // Erste Sitzung: 10 Minuten aktiv
   playActive(s, 10 * 60);
   line('10 Min', s);
   checks.push(['In 10 Minuten stehen mindestens 5 Gebäude', s.buildings.length - 2 >= 5]);
   playActive(s, 20 * 60);
   line('30 Min', s);
-  // Rest des Tages: 5 Besuche à 3 Minuten, dazwischen offline
-  for (let day = 1; day <= 3; day++) {
-    for (let v = 0; v < 5; v++) {
-      catchUp(s, s.lastSeen + 3 * H * 1000);
-      playActive(s, 3 * 60);
-    }
-    catchUp(s, s.lastSeen + 6 * H * 1000);
-    playActive(s, 30 * 60);
-    catchUp(s, s.lastSeen + 1.5 * H * 1000);
+  s.simTime = Math.max(s.simTime, 1);
+  for (let day = 1; day <= Number(process.env.TAGE ?? 5); day++) {
+    typicalDay(s, 1);
     line(`Tag ${day}`, s);
   }
-  checks.push(['Zahlen bleiben lesbar (unter einigen Millionen)', RESOURCES.every((k) => s.resources[k] < 5e6)]);
+  if (process.env.DEBUG) {
+    for (const t of ['mine', 'smelter', 'smithy', 'tavern', 'house'] as BuildingType[]) {
+      const probs: Record<string, number> = {};
+      for (let y = 0; y < s.size; y++) for (let x = 0; x < s.size; x++) { const p = placeProblem(s, t, x, y) ?? 'ok'; probs[p] = (probs[p] ?? 0) + 1; }
+      console.log(t, lockedBy(s, t), buildCost(s, t), probs.ok, probs.neighbor, s.buildings.filter((b) => b.type === t).length);
+    }
+    console.log('frontier', frontierBlocks(s).map((b) => landProblem(s, b)), s.expedition, s.resources.ore, s.resources.fish);
+    console.log(s.buildings.reduce<Record<string, number>>((a, b) => ((a[b.type] = (a[b.type] ?? 0) + 1), a), {}));
+  }
+  if (process.env.EXPORT) writeFileSync(process.env.EXPORT, exportCode(s));
+  console.log('\nMeilensteine:');
+  for (const [k, t] of Object.entries(milestones)) console.log(`  ${k.padEnd(20)} nach ${fmtT(t)}`);
+  checks.push(['Erste Produktionskette läuft in den ersten 30 Minuten', (milestones['Kette läuft (Mehl)'] ?? Infinity) <= 30 * 60]);
+  const k = milestones['Königreich'] ?? Infinity;
+  checks.push(['Königreich nach etwa 3 Tagen (2–4)', k >= 2 * 86400 && k <= 4 * 86400]);
+  checks.push(['Zahlen bleiben lesbar (unter einigen Millionen)', RESOURCES.every((r) => s.resources[r] < 5e6)]);
 }
 
 console.log('\nLeitplanken:');

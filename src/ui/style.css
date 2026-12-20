@@ -120,3 +120,63 @@ p { margin: 6px 0; line-height: 1.35; }
 .gains { list-style: none; padding: 0; margin: 10px 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .gains li { display: flex; align-items: center; gap: 6px; font-size: 17px; }
 .gains b { font-family: var(--head); font-weight: 600; }
+
+/* Etappe 2: Leiste unten, Fortschrittsbalken, Listen */
+.hidden { display: none !important; }
+.good { color: var(--green); }
+.bad { color: var(--red); }
+#toolbar {
+  position: fixed; left: 6px; bottom: calc(6px + var(--safe-b)); z-index: 5; display: flex; gap: 6px;
+}
+.tool {
+  position: relative; font-family: var(--head); font-size: 13px; color: var(--parch-l); min-width: 60px; min-height: 56px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px 6px; cursor: pointer;
+  background: var(--wood); border: 3px solid var(--outline); box-shadow: inset 0 -3px 0 var(--wood-d), inset 0 2px 0 var(--wood-l);
+}
+.tool:active { transform: translateY(2px); }
+.badge {
+  position: absolute; top: -8px; right: -8px; background: var(--red); color: var(--parch-l); border: 2px solid var(--outline);
+  width: 22px; height: 22px; display: grid; place-items: center; font-size: 14px;
+}
+#status {
+  position: fixed; right: 6px; bottom: calc(6px + var(--safe-b)); z-index: 5; padding: 7px 10px; font-size: 13px; max-width: 46vw;
+}
+#status div { display: flex; align-items: center; gap: 4px; }
+.bar { display: inline-block; height: 10px; min-width: 50px; flex: 1; background: var(--parch-d); border: 2px solid var(--outline); vertical-align: middle; }
+.bar i { display: block; height: 100%; background: var(--green); }
+.bar.full i, .bar.low i { background: var(--red); }
+h3.cat { font-size: 16px; margin-top: 12px; color: var(--wood); }
+ul.bonus, ul.needs { list-style: none; padding: 0; margin: 6px 0; font-size: 14px; }
+ul.needs { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+ul.store, ul.needs-list, ul.goals { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+ul.store li { display: grid; grid-template-columns: 20px 1fr auto; grid-template-rows: auto auto; column-gap: 6px; align-items: center; }
+ul.store .bar { grid-column: 2 / span 1; }
+ul.store .amt { font-family: var(--head); }
+ul.store .rate { font-size: 12px; text-align: right; }
+ul.store .rate.neg { color: var(--red); }
+ul.needs-list li, ul.goals li { display: grid; grid-template-columns: 110px 1fr auto; gap: 2px 8px; align-items: center; font-size: 14px; }
+ul.needs-list .how { grid-column: 1 / -1; font-size: 12px; color: #6b5640; }
+ul.needs-list .later { font-size: 12px; color: #6b5640; }
+.big-title { font-family: var(--head); font-size: 22px; display: flex; align-items: center; gap: 6px; }
+.quest, .ritem, .advisor { background: var(--parch-l); border: 2px solid var(--outline); padding: 8px 10px; margin: 8px 0; display: grid; gap: 4px; }
+.quest.empire { border-color: var(--gold); box-shadow: inset 0 0 0 2px var(--gold); }
+.quest.done { background: #e4efcf; }
+.quest.wait { color: #6b5640; display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.qhead { font-family: var(--head); color: var(--wood); display: flex; align-items: center; gap: 4px; }
+.qtext { font-weight: 700; }
+.qprog { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.qrew { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.qrew .costs { margin: 0; }
+.ritem { font-size: 14px; }
+.ritem.done { opacity: 0.7; }
+.ritem.running { border-color: var(--green); }
+.ritem .costs { justify-content: flex-start; margin: 2px 0; }
+.ritem .btn { min-height: 44px; font-size: 15px; }
+.arow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.arow .btn { min-height: 44px; font-size: 15px; }
+ol.prio { margin: 4px 0; padding-left: 22px; font-size: 14px; }
+ol.prio li { min-height: 40px; display: flex; align-items: center; justify-content: space-between; max-width: 240px; }
+ol.prio { list-style: decimal inside; padding-left: 0; }
+ol.prio li::before { content: none; }
+ol.prio .icon-btn.small { display: inline-grid; min-width: 36px; min-height: 36px; vertical-align: middle; }
+.live h3:first-child { margin-top: 4px; }

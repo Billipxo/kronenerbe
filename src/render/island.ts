@@ -1,4 +1,5 @@
 import { hash } from '../game/rng';
+import { blockOf, BLOCK, blockXY, frontierBlocks, isOwned } from '../game/land';
 import { buildingAt, tileAt } from '../game/sim';
 import type { GameState } from '../game/types';
 import type { Col } from './palette';
@@ -36,7 +37,7 @@ export interface Ground {
   oy: number;
   /** Unterkante der Insel je Spalte (Welt-y), für Wasserfall. */
   bottom: (wx: number) => number;
-  waterfalls: { x0: number; x1: number; top: number }[];
+  waterfalls: { x0: number; x1: number; y0: number; y1: number }[];
 }
 
 const isWater = (s: GameState, x: number, y: number, river: boolean) => {
@@ -101,6 +102,7 @@ export function buildGround(s: GameState): Ground {
   const edgeY = new Array<number>(w).fill(-1);
   for (let ty = 0; ty < N; ty++)
     for (let tx = 0; tx < N; tx++) {
+      if (!isOwned(s, tx, ty)) continue;
       const [sx, sy] = tileTop(tx, ty);
       for (let py = 0; py < 16; py++)
         for (let px = 0; px < 32; px++) {
@@ -113,13 +115,15 @@ export function buildGround(s: GameState): Ground {
         }
     }
   // Erdseiten: links dunkler, rechts heller (Licht von oben rechts).
-  const centerX = -ox;
-  const half = N * 16;
+  let minC = w, maxC = 0;
+  for (let cx = 0; cx < w; cx++) if (edgeY[cx] >= 0) { minC = Math.min(minC, cx); maxC = Math.max(maxC, cx); }
+  const centerX = Math.round((minC + maxC) / 2);
+  const half = Math.max(48, (maxC - minC) / 2);
   const depth = (cx: number) => {
     const d = Math.abs(cx - centerX) / half;
     const n = (hash(s.seed, cx, 77) % 100) / 100;
     const n2 = (hash(s.seed, Math.floor(cx / 3), 78) % 100) / 100;
-    return Math.round(8 + 40 * Math.max(0, 1 - d) ** 1.4 + n * 2 + n2 * 4);
+    return Math.round(8 + Math.min(56, 10 + half / 4) * 0.8 * Math.max(0, 1 - d) ** 1.4 + n * 2 + n2 * 4);
   };
   const bottoms = new Array<number>(w).fill(0);
   for (let cx = 0; cx < w; cx++) {
@@ -162,15 +166,24 @@ export function buildGround(s: GameState): Ground {
   p.ctx.putImageData(img, 0, 0);
   p.outline();
 
-  // Wasserfälle: Flussfelder an der vorderen linken Kante.
+  // Wasserfälle: Wasser an der Vorderkante, dessen Nachbar außerhalb des Reichs liegt
   const waterfalls: Ground['waterfalls'] = [];
-  for (let tx = 0; tx < N; tx++) {
-    const t = tileAt(s, tx, N - 1);
-    if (!t?.river) continue;
-    const a = local(tx, N - 1, -2.6, 8);
-    const b = local(tx, N - 1, 2.6, 8);
-    waterfalls.push({ x0: Math.round(a[0]), x1: Math.round(b[0]), top: Math.round(Math.min(a[1], b[1])) });
-  }
+  const water = (x: number, y: number) => tileAt(s, x, y)?.terrain === 'water';
+  for (let ty = 0; ty < N; ty++)
+    for (let tx = 0; tx < N; tx++) {
+      if (!isOwned(s, tx, ty) || !water(tx, ty)) continue;
+      // Vorderkante links (+y) und rechts (+x)
+      for (const [dx, dy] of [[0, 1], [1, 0]] as const) {
+        if (isOwned(s, tx + dx, ty + dy) || !water(tx + dx, ty + dy) && tileAt(s, tx + dx, ty + dy)) continue;
+        const along = dy ? [tx - 1, ty, tx + 1, ty] : [tx, ty - 1, tx, ty + 1];
+        const lo = water(along[0], along[1]) ? -8 : -5.6;
+        const hi = water(along[2], along[3]) ? 8 : 5.6;
+        const a = dy ? local(tx, ty, lo, 8) : local(tx, ty, 8, lo);
+        const b = dy ? local(tx, ty, hi, 8) : local(tx, ty, 8, hi);
+        const [l, r] = a[0] < b[0] ? [a, b] : [b, a];
+        waterfalls.push({ x0: Math.round(l[0]), x1: Math.round(r[0]), y0: l[1], y1: r[1] });
+      }
+    }
   return {
     canvas: p.c,
     ox,
@@ -211,7 +224,7 @@ export function buildDecor(s: GameState, f: Flora): Decor[] {
   for (let ty = 0; ty < N; ty++)
     for (let tx = 0; tx < N; tx++) {
       const t = tileAt(s, tx, ty)!;
-      if (buildingAt(s, tx, ty)) continue;
+      if (!isOwned(s, tx, ty) || buildingAt(s, tx, ty)) continue;
       const H = (i: number, j = 0) => hash(s.seed, tx, ty, i, j);
       const add = (sprite: Sprite, lx: number, ly: number, sway = false) => {
         const [wx, wy] = local(tx, ty, lx, ly);
@@ -278,4 +291,55 @@ export function buildDecor(s: GameState, f: Flora): Decor[] {
       }
     }
   return out;
+}
+
+/** Angrenzende Gebiete als blasse Vorschau (ohne Erdseiten und Pflanzen). */
+export function buildGhost(s: GameState): Ground {
+  const N = s.size;
+  const w = N * 32 + PAD * 2;
+  const h = N * 16 + PAD * 2;
+  const ox = -N * 16 - PAD;
+  const oy = -PAD;
+  const p = new Px(w, h);
+  const img = p.ctx.createImageData(w, h);
+  const blocks = new Set(frontierBlocks(s));
+  for (let ty = 0; ty < N; ty++)
+    for (let tx = 0; tx < N; tx++) {
+      if (!blocks.has(blockOf(tx, ty))) continue;
+      const [sx, sy] = tileTop(tx, ty);
+      const [bx, by] = blockXY(blockOf(tx, ty));
+      const bl = tx - bx * BLOCK, bt = ty - by * BLOCK;
+      for (let py = 0; py < 16; py++)
+        for (let px = 0; px < 32; px++) {
+          const X = px - 15.5, Y = py - 7.5;
+          const lx = Y + X / 2, ly = Y - X / 2;
+          if (Math.abs(lx) > 8 || Math.abs(ly) > 8) continue;
+          // Gestrichelter Rand um das Gebiet
+          const edge =
+            (bl === 0 && lx < -7) || (bl === BLOCK - 1 && lx > 7) || (bt === 0 && ly < -7) || (bt === BLOCK - 1 && ly > 7);
+          const col = edge ? ((px + py) % 4 < 2 ? 'pl2' : null) : groundColor(s, tx, ty, lx, ly, px, py);
+          if (!col) continue;
+          const hex = PAL[col];
+          const o = ((sy + py - oy) * w + (sx - 16 + px - ox)) * 4;
+          img.data[o] = parseInt(hex.slice(1, 3), 16);
+          img.data[o + 1] = parseInt(hex.slice(3, 5), 16);
+          img.data[o + 2] = parseInt(hex.slice(5, 7), 16);
+          img.data[o + 3] = 255;
+        }
+    }
+  p.ctx.putImageData(img, 0, 0);
+  return { canvas: p.c, ox, oy, bottom: () => 0, waterfalls: [] };
+}
+
+/** Bildschirm-Rahmen (Weltkoordinaten) aller eigenen Felder. */
+export function ownedBounds(s: GameState): { x0: number; x1: number; y0: number; y1: number } {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let ty = 0; ty < s.size; ty++)
+    for (let tx = 0; tx < s.size; tx++) {
+      if (!isOwned(s, tx, ty)) continue;
+      const [sx, sy] = tileTop(tx, ty);
+      x0 = Math.min(x0, sx - 16); x1 = Math.max(x1, sx + 16);
+      y0 = Math.min(y0, sy); y1 = Math.max(y1, sy + 16);
+    }
+  return { x0, x1, y0, y1 };
 }
