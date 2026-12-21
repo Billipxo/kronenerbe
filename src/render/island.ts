@@ -286,6 +286,7 @@ export function buildDecor(s: GameState, f: Flora): Decor[] {
               biome === 'desert' ? (r < 70 ? pick(f.palms, h) : pick(f.cacti, h))
               : biome === 'swamp' ? (r < 65 ? pick(f.swampTrees, h) : r < 85 ? pick(f.dead, h) : pick(f.pine, h))
               : look === 'snow' ? (r < 75 ? pick(f.snowPine, h) : r < 90 ? pick(f.dead, h) : pick(f.birch, h))
+              : seasonAt(s) === 'autumn' ? (r < 55 ? pick(f.autumn, h) : r < 80 ? pick(f.pine, h) : pick(f.birch, h))
               : r < 50 ? pick(f.oak, h) : r < 76 ? pick(f.pine, h) : r < 90 ? pick(f.birch, h) : pick(f.autumn, h);
             add(tree, lx + ((H(12, i) % 3) - 1), ly + ((H(13, i) % 3) - 1), true);
           }

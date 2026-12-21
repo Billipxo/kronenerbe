@@ -9,6 +9,8 @@ export interface BuildingSprite {
   ay: number;
   /** Punkte (relativ zum Anker), an denen Rauch aufsteigt. */
   smoke: Pt[];
+  /** Leuchtende Fenster bei Nacht (gleiche Größe wie die Bilder). */
+  lights?: HTMLCanvasElement;
 }
 
 type P3 = (x: number, y: number, z?: number) => Pt;
@@ -19,7 +21,12 @@ interface Ctx {
   smoke: Pt[];
   cx: number;
   cy: number;
+  /** Ebene für Fensterlicht bei Nacht. */
+  lights?: Px;
 }
+
+/** Glasfarben, die nachts leuchten. */
+const GLASS = new Set<Col>(['b0', 'violet', 'v2']);
 
 const brick = (base: Col, mortar: Col) => (x: number, y: number): Col =>
   y % 3 === 0 || (x + (Math.floor(y / 3) % 2) * 2) % 4 === 0 ? mortar : base;
@@ -36,12 +43,14 @@ function winL(c: Ctx, y1: number, x: number, z: number, w: number, h: number, co
   const { p, P } = c;
   if (frame) p.poly([P(x - 0.5, y1, z - 1), P(x + w + 0.5, y1, z - 1), P(x + w + 0.5, y1, z + h + 1), P(x - 0.5, y1, z + h + 1)], frame);
   p.poly([P(x, y1, z), P(x + w, y1, z), P(x + w, y1, z + h), P(x, y1, z + h)], col);
+  if (c.lights && GLASS.has(col)) c.lights.poly([P(x, y1, z), P(x + w, y1, z), P(x + w, y1, z + h), P(x, y1, z + h)], 'y2');
 }
 
 /** Fenster auf der rechten Wand (x = x1). */
 function winR(c: Ctx, x1: number, y: number, z: number, w: number, h: number, col: Col) {
   const { p, P } = c;
   p.poly([P(x1, y + w, z), P(x1, y, z), P(x1, y, z + h), P(x1, y + w, z + h)], col);
+  if (c.lights && GLASS.has(col)) c.lights.poly([P(x1, y + w, z), P(x1, y, z), P(x1, y, z + h), P(x1, y + w, z + h)], 'y1');
 }
 
 interface HouseOpts {
@@ -985,14 +994,15 @@ export function buildingSprite(type: BuildingType, level: number): BuildingSprit
   const cx = 22, cy = H - 10;
   const smoke: Pt[] = [];
   const n = FRAMES[type] ?? 1;
+  const lights = new Px(W, H);
   const frames: HTMLCanvasElement[] = [];
   for (let f = 0; f < n; f++) {
     const p = new Px(W, H);
-    const c: Ctx = { p, P: isoP(cx, cy), smoke: f === 0 ? smoke : [], cx, cy };
+    const c: Ctx = { p, P: isoP(cx, cy), smoke: f === 0 ? smoke : [], cx, cy, lights: f === 0 ? lights : undefined };
     draw(type, level, f, c);
     frames.push(p.outline().c);
   }
-  return { frames, ax: cx, ay: cy, smoke };
+  return { frames, ax: cx, ay: cy, smoke, lights: lights.c };
 }
 
 /** Banditenlager an der Grenze: Zelte, Lagerfeuer, Fahne. Bild 0–2 für Feuer und Fahne. */

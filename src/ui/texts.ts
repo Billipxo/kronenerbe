@@ -173,6 +173,10 @@ const DYN = {
   events: {
     wizard: { title: 'Ein Wanderzauberer', text: 'Ein Zauberer bietet einen Trank an, der deine Leute flinker macht.', options: ['Trank kaufen', 'Ablehnen'] },
     refugees: { title: 'Flüchtlinge', text: 'Flüchtlinge aus dem Grenzland bitten um Aufnahme.', options: ['Als Soldaten aufnehmen', 'Als Helfer aufnehmen', 'Weiterschicken'] },
+    merchant: { title: 'Ein fahrender Händler', text: 'Im Herbst ziehen Händler übers Land. Dieser hat seltene Ware und kauft auch Holz.', options: ['Seltenes Stück kaufen', 'Holz verkaufen', 'Weiterziehen lassen'] },
+    spices: { title: 'Gewürze aus der Ferne', text: 'Ein Händler bietet Gewürze an. Deine Bürger würden sich freuen.', options: ['Gewürze kaufen', 'Ablehnen'] },
+    frost: { title: 'Bitterer Frost', text: 'Eine eisige Nacht steht bevor. Ohne zusätzliches Brennholz frieren die Bürger.', options: ['Holz verteilen', 'Sie müssen durchhalten'] },
+    blossom: { title: 'Die Bäume blühen', text: 'Bauern bitten um Saatgut, solange der Boden weich ist.', options: ['Saatgut kaufen', 'Nicht nötig'] },
     ironTrader: { title: 'Ein Eisenhändler', text: 'Ein Händler mit schwer beladenem Karren macht Halt.', options: ['Eisen kaufen', 'Weiterziehen lassen'] },
     storm: { title: 'Sturm!', text: 'Ein Sturm hat Dächer abgedeckt.', options: ['Sofort reparieren', 'Später reparieren'] },
     feast: { title: 'Ein Fest?', text: 'Das Volk wünscht sich ein Fest.', options: ['Fest feiern', 'Lieber nicht'] },
@@ -333,7 +337,34 @@ const WAYS = {
   },
 };
 
+const WORLD = {
+  title: 'Jahreszeit und Wetter',
+  seasons: { spring: 'Frühling', summer: 'Sommer', autumn: 'Herbst', winter: 'Winter' } as Record<string, string>,
+  seasonInfo: {
+    spring: 'Alles wächst: +5 % auf alle Betriebe, Siedler kommen schneller an.',
+    summer: 'Erntezeit: Bauernhöfe +25 %, Fischer +10 %.',
+    autumn: 'Bauernhöfe +10 %, Handel +15 %. Fahrende Händler kommen vorbei.',
+    winter: 'Bauernhöfe −25 %, Fischer −10 %. Bürger essen mehr und heizen mit Holz (nur wenn du spielst).',
+  } as Record<string, string>,
+  weather: { clear: 'Klar', rain: 'Regen', snow: 'Schnee', fog: 'Nebel', storm: 'Sturm' } as Record<string, string>,
+  weatherInfo: {
+    clear: 'Kein besonderes Wetter.',
+    rain: 'Regen hilft der Ernte: Bauernhöfe +15 %.',
+    snow: 'Es schneit. Schön anzusehen, sonst keine Wirkung.',
+    fog: 'Nebel: Kundschafter sehen nicht, wie stark Lager sind.',
+    storm: 'Sturm: Fischer −30 %, Karawanen sind langsamer.',
+  } as Record<string, string>,
+  day: 'Tag', night: 'Nacht',
+  nightInfo: 'Ein Tag dauert 20 Minuten. Nachts leuchten die Fenster, und Untote sind stärker.',
+  left: (t: string) => `noch ${t}`,
+  short: (h: number) => (h >= 1 ? `${Math.floor(h)} Std.` : 'bald'),
+  offline: 'Jahreszeiten laufen auch weiter, wenn du nicht spielst. Jede dauert 12 Stunden.',
+  snowLong: 'Im Schneeland dauert der Winter doppelt so lang.',
+  eternal: 'Herausforderung „Ewiger Winter“: Es bleibt immer Winter.',
+};
+
 export const T = {
+  world: WORLD,
   title: 'Kronenerbe',
   res: {
     wood: 'Holz', stone: 'Stein', wheat: 'Weizen', fish: 'Fisch', flour: 'Mehl', bread: 'Brot',

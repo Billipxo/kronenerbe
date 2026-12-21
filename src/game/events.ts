@@ -9,6 +9,8 @@ import { canAfford, cap, castleLevel, pay } from './sim';
 import type { StepEvents } from './sim';
 import { makeItem, giveHeroXp, heroReady } from './military';
 import { RESOURCES } from './types';
+import { seasonAt, worldClock } from './world';
+import type { Season } from './world';
 import type { Cost, GameState, Item, UnitType } from './types';
 
 export interface Outcome {
@@ -33,6 +35,8 @@ export interface Outcome {
 export interface EventDef {
   id: string;
   req?: (s: GameState) => boolean;
+  /** Nur in dieser Jahreszeit (Etappe 6). */
+  season?: Season;
   options: Outcome[];
 }
 
@@ -73,6 +77,11 @@ export const EVENTS: EventDef[] = [
   },
   { id: 'bear', options: [{ cost: { gold: 20 }, buffs: [{ effect: { kind: 'happy', pct: 5 }, min: 20 }] }, {}] },
   { id: 'woodTrader', options: [{ cost: { stone: 60 }, gain: { wood: 80 } }, { cost: { wood: 60 }, gain: { stone: 70 } }, {}] },
+  /* Etappe 6: Jahreszeiten */
+  { id: 'merchant', season: 'autumn', options: [{ cost: { gold: 90 }, item: true }, { cost: { wood: 60 }, gain: { gold: 70 } }, {}] },
+  { id: 'spices', season: 'autumn', options: [{ cost: { gold: 50 }, buffs: [{ effect: { kind: 'happy', pct: 10 }, min: 40 }] }, {}] },
+  { id: 'frost', season: 'winter', options: [{ cost: { wood: 50 } }, { buffs: [{ effect: { kind: 'happy', pct: -8 }, min: 30 }] }] },
+  { id: 'blossom', season: 'spring', options: [{ cost: { gold: 30 }, buffs: [{ effect: { kind: 'prod', types: ['farm'], pct: 20 }, min: 40 }] }, {}] },
   { id: 'talent', req: (s) => has(s, 'barracks'), options: [{ cost: { gold: 60 }, buffs: [{ effect: { kind: 'army', stat: 'train', pct: 50 }, min: 30 }] }, {}] },
 ];
 
@@ -124,8 +133,11 @@ export function updateEvents(s: GameState, dt: number, offline: boolean, ev: Ste
   s.activeTime += dt;
   if (s.event || s.activeTime < s.eventAt) return;
   const rnd = mulberry32(hash(s.seed, 6060, s.eventCounter));
-  const pool = EVENTS.filter((e) => !e.req || e.req(s));
-  const e = pool[Math.floor(rnd() * pool.length)];
+  const season = worldClock.on ? seasonAt(s) : null;
+  const pool = EVENTS.filter((e) => (!e.req || e.req(s)) && (!e.season || e.season === season));
+  // Im Herbst kommt oft ein fahrender Händler
+  const seasonal = pool.filter((e) => e.season);
+  const e = seasonal.length && rnd() < 0.45 ? seasonal[Math.floor(rnd() * seasonal.length)] : pool[Math.floor(rnd() * pool.length)];
   s.eventCounter++;
   s.eventAt = s.activeTime + EVENT_GAP[0] + rnd() * (EVENT_GAP[1] - EVENT_GAP[0]);
   if (!e) return;

@@ -1,3 +1,4 @@
+import { biomeOf, isNight, seasonInfo, weatherAt } from '../game/world';
 import { maxLives } from '../game/dynasty';
 import { BUILD_MENU, BUILDINGS } from '../game/buildings';
 import { BLOCK, blockOf, blockXY, isOwned, landBuyable } from '../game/land';
@@ -82,6 +83,7 @@ export class Ui {
       if (!chip) return;
       if (chip.dataset.res === 'storage') this.openStorage();
       else if (chip.dataset.res === 'citizens') this.openRealm();
+      else if (chip.dataset.res === 'clock') this.openWorld();
       else if (chip.dataset.res === 'mana') this.openStorage();
       else this.toast(chip.dataset.tip ?? '');
     });
@@ -250,6 +252,7 @@ export class Ui {
     ];
     // Mana erst zeigen, wenn es einen Magierturm gibt (statt des Lagers, das es auch im Lagerfenster gibt)
     if (s.buildings.some((b) => b.type === 'magetower') || s.resources.mana >= 1) html[html.length - 1] = resChip('mana');
+    html.push(this.clockHtml());
     const htmlStr = html.join('');
     if (htmlStr !== this.topEl.dataset.h) {
       this.topEl.innerHTML = htmlStr;
@@ -786,6 +789,31 @@ export class Ui {
         this.maybeHints();
       }
     });
+  }
+
+  private clockHtml(): string {
+    const s = this.s, W = T.world;
+    const si = seasonInfo(s), w = weatherAt(s), night = isNight(s.simTime);
+    const left = s.challenges.includes('winter') ? '' : ` · ${W.short(si.left / 3600)}`;
+    return `<button class="clock" data-res="clock" aria-label="${W.title}">${img(resIcon(si.season))}<span>${W.seasons[si.season]}${left}</span>
+      ${img(resIcon(night ? 'moon' : 'sun'))}<span>${night ? W.night : W.day}</span>${w !== 'clear' ? `${img(resIcon(w === 'snow' ? 'snowfall' : w))}<span>${W.weather[w]}</span>` : ''}</button>`;
+  }
+
+  openWorld() {
+    this.liveModal(T.world.title, () => {
+      const s = this.s, W = T.world;
+      const si = seasonInfo(s), w = weatherAt(s), night = isNight(s.simTime);
+      const eternal = s.challenges.includes('winter');
+      return `<div class="world-info">
+        <h3>${img(resIcon(si.season))} ${W.seasons[si.season]}${eternal ? '' : ` · ${W.left(duration(si.left))}`}</h3>
+        <p>${W.seasonInfo[si.season]}</p>
+        <h3>${img(resIcon(w === 'snow' ? 'snowfall' : w))} ${W.weather[w]}</h3>
+        <p>${W.weatherInfo[w]}</p>
+        <h3>${img(resIcon(night ? 'moon' : 'sun'))} ${night ? W.night : W.day}</h3>
+        <p>${W.nightInfo}</p>
+        <p class="small muted">${eternal ? W.eternal : W.offline}${biomeOf(s) === 'snow' ? ' ' + W.snowLong : ''}</p>
+        <p class="small muted">${T.dyn.landscape[biomeOf(s)]}: ${T.dyn.landscapeInfo[biomeOf(s)]}</p></div>`;
+    }, () => {});
   }
 
   openRealm() {

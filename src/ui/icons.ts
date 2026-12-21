@@ -15,7 +15,8 @@ function cached(key: string, draw: (p: Px) => void) {
   return cache.get(key)!;
 }
 
-export type IconName = Resource | 'citizens' | 'menu' | 'close' | 'food' | 'crate' | 'scroll' | 'crown' | 'book' | 'advisor' | 'smile' | 'clock' | 'up' | 'sword' | 'heart' | 'heartEmpty' | 'camp' | 'down' | 'hammer' | 'coin' | 'star';
+export type IconName = Resource | 'citizens' | 'menu' | 'close' | 'food' | 'crate' | 'scroll' | 'crown' | 'book' | 'advisor' | 'smile' | 'clock' | 'up' | 'sword' | 'heart' | 'heartEmpty' | 'camp' | 'down' | 'hammer' | 'coin' | 'star'
+  | 'spring' | 'summer' | 'autumn' | 'winter' | 'sun' | 'moon' | 'rain' | 'fog' | 'storm' | 'snowfall' | 'clear';
 
 export function resIcon(r: IconName): string {
   return cached(r, (p) => {
@@ -162,6 +163,42 @@ export function resIcon(r: IconName): string {
         break;
       case 'star':
         p.poly([[6, 0], [7.6, 4.2], [12, 4.4], [8.6, 7.2], [9.8, 11.6], [6, 9], [2.2, 11.6], [3.4, 7.2], [0, 4.4], [4.4, 4.2]], (x, y) => (x + y > 11 ? 'v0' : x + y < 7 ? 'v2' : 'violet'));
+        break;
+      case 'spring':
+        for (const [x, y] of [[6, 2], [9, 5], [8, 9], [4, 9], [3, 5]]) p.blob(x, y, 2, 2, 'pink');
+        p.blob(6, 6, 1.5, 1.5, 'y2');
+        break;
+      case 'summer':
+      case 'sun':
+      case 'clear':
+        p.blob(6, 6, 3, 3, (x, y) => (x + y > 13 ? 'y1' : 'y2'));
+        for (const [x, y] of [[6, 0], [6, 11], [0, 6], [11, 6], [2, 2], [10, 2], [2, 10], [10, 10]]) p.set(x, y, 'y1');
+        break;
+      case 'autumn':
+        p.poly([[2, 10], [3, 4], [8, 1], [11, 2], [9, 7], [4, 10]], (x, y) => (x + y > 12 ? 'a0' : x + y < 8 ? 'a2' : 'a1'));
+        p.line([2, 11], [8, 4], 't1');
+        break;
+      case 'winter':
+      case 'snowfall':
+        p.line([6, 0], [6, 11], 'foam');
+        p.line([1, 3], [11, 8], 'foam');
+        p.line([1, 8], [11, 3], 'foam');
+        p.set(6, 6, 'w3');
+        break;
+      case 'moon':
+        p.blob(6, 6, 4.5, 4.5, (x, y) => (x + y > 13 ? 'pl1' : 'pl2'));
+        for (let y = 0; y < 12; y++) for (let x = 0; x < 12; x++) if ((x - 8.5) ** 2 + (y - 4) ** 2 < 11) p.ctx.clearRect(x, y, 1, 1);
+        break;
+      case 'rain':
+      case 'storm':
+        p.blob(4, 4, 3, 2.5, 's2');
+        p.blob(8, 4, 3.5, 3, 's3');
+        p.rect(1, 5, 11, 2, 's2');
+        if (r === 'rain') for (const x of [2, 5, 8, 11]) p.line([x, 8], [x - 1, 11], 'w2');
+        else p.poly([[7, 7], [4, 10], [6, 10], [4, 12], [9, 9], [7, 9], [9, 7]], 'y2');
+        break;
+      case 'fog':
+        for (const y of [2, 5, 8, 11]) p.rect(y % 2 ? 1 : 0, y, 11, 1, y % 3 ? 's3' : 's2');
         break;
       case 'up':
         p.poly([[6, 1], [11, 6], [8, 6], [8, 11], [4, 11], [4, 6], [1, 6]], 'g2');

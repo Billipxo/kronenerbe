@@ -1,4 +1,5 @@
 import { generateWorld } from './game/land';
+import { isNight, seasonAt, weatherAt } from './game/world';
 import type { Biome } from './game/world';
 import '@fontsource/pixelify-sans/600.css';
 import '@fontsource/atkinson-hyperlegible/400.css';
@@ -234,6 +235,12 @@ async function main() {
     get state() { return state; }, r, ui,
     /** Landschaft wechseln (nur zum Ausprobieren). */
     biome(b: Biome) { state.world.biome = b; state.tiles = generateWorld(state.seed, b); },
+    /** Zu einer Zeit mit passender Jahreszeit, Wetter und Tageszeit springen (nur zum Ausprobieren). */
+    when(season: string, weather = 'clear', night = false) {
+      for (let t = state.simTime; t < state.simTime + 80 * 12 * 3600; t += 60)
+        if (seasonAt(state, t) === season && weatherAt(state, t) === weather && isNight(t) === night) { state.simTime = t; return t; }
+      return -1;
+    },
   };
 }
 

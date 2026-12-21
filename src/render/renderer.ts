@@ -5,7 +5,8 @@ import type { BuildingType, GameState } from '../game/types';
 import type { BuildingSprite } from './buildingSprites';
 import { bossSpriteOf, buildingSprite, campSpriteOf } from './buildingSprites';
 import type { CampStyle } from './buildingSprites';
-import { factionOf } from '../game/world';
+import { darkness, factionOf, seasonAt } from '../game/world';
+import { Atmosphere } from './atmosphere';
 import type { Decor, Ground } from './island';
 import { buildDecor, buildGhost, buildGround, Flora, groundLook, local, ownedBounds, tileTop, worldToTile } from './island';
 import { PAL } from './palette';
@@ -42,6 +43,7 @@ export class Renderer {
   private decor: Decor[] = [];
   private spriteCache = new Map<string, BuildingSprite>();
   private smoke: Smoke[] = [];
+  private atmo = new Atmosphere();
   private smokeTimer = 0;
   private clouds: { c: HTMLCanvasElement; x: number; y: number; speed: number }[] = [];
   private groundKey = '';
@@ -88,7 +90,7 @@ export class Renderer {
           if (t.terrain === 'water' && isOwned(s, tx, ty)) this.waterTiles.push([tx, ty, !!t.river]);
         }
     }
-    const dk = gk + s.buildings.map((b) => `${b.x},${b.y}`).join(';');
+    const dk = gk + seasonAt(s) + s.buildings.map((b) => `${b.x},${b.y}`).join(';');
     if (dk !== this.decorKey) {
       this.decor = buildDecor(s, this.flora);
       this.decorKey = dk;
@@ -160,9 +162,10 @@ export class Renderer {
     ctx.imageSmoothingEnabled = false;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     const sky = ctx.createLinearGradient(0, 0, 0, H);
-    sky.addColorStop(0, '#79b4e0');
-    sky.addColorStop(0.6, '#b9dcf0');
-    sky.addColorStop(1, '#e6f2f2');
+    const [s0, s1, s2] = this.atmo.sky(s);
+    sky.addColorStop(0, s0);
+    sky.addColorStop(0.6, s1);
+    sky.addColorStop(1, s2);
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, W, H);
     // Wolken (langsame Parallaxe)
@@ -229,6 +232,7 @@ export class Renderer {
         },
       });
     }
+    items.push(...this.atmo.walkerItems(ctx, s, t, dt));
     items.sort((a, b) => a.y - b.y);
     for (const it of items) it.draw();
     this.updateSmoke(s, dt);
@@ -240,6 +244,23 @@ export class Renderer {
       ctx.fillRect(Math.round(p.x), Math.round(p.y), size, size);
     }
     ctx.globalAlpha = 1;
+    this.atmo.overlay(ctx, s, W, H, z, dt, () => {
+      // Fensterlicht über der Dunkelheit
+      const dark = darkness(s.simTime);
+      ctx.setTransform(z, 0, 0, z, this.camX, this.camY);
+      for (const b of s.buildings) {
+        const sp = this.sprite(b.type, b.level);
+        if (!sp.lights) continue;
+        const [wx, wy] = local(b.x, b.y, 0, 0);
+        ctx.globalAlpha = dark;
+        ctx.drawImage(sp.lights, wx - sp.ax, wy - sp.ay);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = dark * 0.22;
+        for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) ctx.drawImage(sp.lights, wx - sp.ax + dx, wy - sp.ay + dy);
+        ctx.globalCompositeOperation = 'source-over';
+      }
+      ctx.globalAlpha = 1;
+    });
   }
 
   private diamond(tx: number, ty: number, col: string, alpha: number, fill = true) {

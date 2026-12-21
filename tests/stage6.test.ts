@@ -11,6 +11,7 @@ import {
 } from '../src/game/world';
 import type { Biome, Faction } from '../src/game/world';
 import { migrate } from '../src/save/migrate';
+import { updateEvents } from '../src/game/events';
 import { SAVE_VERSION } from '../src/game/sim';
 
 beforeEach(() => {
@@ -252,5 +253,24 @@ describe('Spielstand Version 6', () => {
     expect(BIOMES).toContain(m.world.biome);
     expect(FACTIONS).toContain(m.world.faction);
     expect(m.challenges).toEqual([]);
+  });
+});
+
+describe('Jahreszeiten-Ereignisse', () => {
+  it('im Herbst kommt der fahrende Händler, im Sommer nie', () => {
+    const count = (season: string) => {
+      let n = 0;
+      for (let i = 0; i < 60; i++) {
+        const s = started(10 + i);
+        s.simTime = timeWith(s, season);
+        s.activeTime = s.eventAt = 1;
+        const ev = {} as Parameters<typeof updateEvents>[3];
+        updateEvents(s, 1, false, ev);
+        if (s.event?.id === 'merchant') n++;
+      }
+      return n;
+    };
+    expect(count('autumn')).toBeGreaterThan(5);
+    expect(count('summer')).toBe(0);
   });
 });

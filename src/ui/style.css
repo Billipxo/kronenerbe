@@ -320,3 +320,13 @@ table.market img { vertical-align: middle; }
 .caravans { margin: 6px 0; padding-left: 0; list-style: none; font-size: 14px; }
 .caravans li { padding: 3px 0; }
 .tribute { margin-top: 8px; }
+
+/* Etappe 6: Jahreszeit, Tageszeit und Wetter */
+.clock {
+  grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 4px; flex-wrap: wrap;
+  font: inherit; font-size: 12px; color: #6b5640; background: none; border: 0; border-top: 2px dashed var(--parch-d);
+  padding: 3px 0 0; margin-top: 2px; min-height: 28px; cursor: pointer;
+}
+.clock .ico { width: 16px; height: 16px; }
+.clock span { margin-right: 6px; }
+.world-info h3 { display: flex; align-items: center; gap: 6px; margin: 10px 0 2px; }
