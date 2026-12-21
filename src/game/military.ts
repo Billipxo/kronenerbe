@@ -6,11 +6,12 @@ import { BUILDINGS } from './buildings';
 import { BLOCK, blockXY, frontierBlocks } from './land';
 import { allEffects, factor, sumPct } from './effects';
 import { hash, mulberry32 } from './rng';
+import { gainMastery } from './paths';
 import { canAfford, castleLevel, citizens, give, pay, tileAt } from './sim';
 import type { StepEvents } from './sim';
 import { HERO_IDS, UNIT_TYPES } from './types';
 import type {
-  ArmyKey, BuildingType, Camp, CampTrait, Cost, EnemyType, Formation, GameState, Hero, HeroId, Item, ItemSlot, Row, Troop, UnitType,
+  ArmyKey, BuildingType, Camp, CampTrait, Cost, EnemyType, Formation, GameState, Hero, HeroId, Item, ItemSlot, Path, Row, Troop, UnitType,
 } from './types';
 
 export type UnitClass = 'infantry' | 'ranged' | 'cavalry' | 'siege';
@@ -31,7 +32,8 @@ export interface UnitDef extends FighterDef {
   /** Ausbildungszeit in Sekunden auf Stufe 1. */
   time: number;
   building: BuildingType;
-  unlock?: { settlement: number };
+  /** Siedlungsstufe; Einheiten der Spielwege kommen über die Meisterschaft (Wirkung „unlock“). */
+  unlock?: { settlement?: number; path?: boolean };
 }
 
 export const UNITS: Record<UnitType, UnitDef> = {
@@ -43,6 +45,14 @@ export const UNITS: Record<UnitType, UnitDef> = {
   },
   rider: { hp: 46, atk: 9, cls: 'cavalry', ranged: false, row: 'front', cost: { bread: 6, weapons: 1, armor: 1, gold: 14 }, time: 30, building: 'stable' },
   catapult: { hp: 60, atk: 20, cls: 'siege', ranged: true, row: 'back', cost: { wood: 40, stone: 30, iron: 4, gold: 25 }, time: 60, building: 'workshop' },
+  /* Etappe 5: Einheiten der Spielwege */
+  ballista: { hp: 40, atk: 15, cls: 'siege', ranged: true, row: 'back', cost: { wood: 30, stone: 20, gold: 15 }, time: 40, building: 'tower', unlock: { path: true } },
+  knight: {
+    hp: 80, atk: 14, cls: 'cavalry', ranged: false, row: 'front', cost: { bread: 8, weapons: 2, armor: 2, gold: 30 }, time: 45, building: 'warschool',
+    unlock: { path: true },
+  },
+  merc: { hp: 34, atk: 8, cls: 'infantry', ranged: false, row: 'front', cost: { gold: 28 }, time: 4, building: 'mercs', unlock: { path: true } },
+  golem: { hp: 130, atk: 10, cls: 'infantry', ranged: false, row: 'front', cost: { mana: 20, stone: 15 }, time: 60, building: 'magetower', unlock: { path: true } },
 };
 
 export const ENEMIES: Record<EnemyType, FighterDef> = {
@@ -54,7 +64,7 @@ export const ENEMIES: Record<EnemyType, FighterDef> = {
   king: { hp: 900, atk: 26, cls: 'infantry', ranged: false, row: 'front', big: true },
 };
 
-export type AbilityId = 'shieldwall' | 'volley' | 'charge' | 'rally';
+export type AbilityId = 'shieldwall' | 'volley' | 'charge' | 'rally' | 'cleave' | 'fireball' | 'icewall';
 
 export interface HeroDef extends FighterDef {
   /** Burgstufe, ab der der Held sich dem Reich anschließt. */
@@ -67,6 +77,8 @@ export const HEROES: Record<HeroId, HeroDef> = {
   konrad: { hp: 200, atk: 16, cls: 'infantry', ranged: false, row: 'front', castle: 1, passive: { units: ['spear', 'sword'], pct: 10 }, ability: 'shieldwall' },
   mira: { hp: 130, atk: 18, cls: 'ranged', ranged: true, row: 'back', castle: 2, passive: { units: ['archer'], pct: 15 }, ability: 'volley' },
   alma: { hp: 170, atk: 15, cls: 'cavalry', ranged: false, row: 'front', castle: 3, passive: { units: ['rider', 'catapult'], pct: 15 }, ability: 'charge' },
+  /** Kommt nicht mit der Burg, sondern mit der Heldenhalle (Feldherr). */
+  gerold: { hp: 230, atk: 18, cls: 'infantry', ranged: false, row: 'front', castle: 99, passive: { units: ['knight', 'sword', 'merc'], pct: 15 }, ability: 'cleave' },
 };
 
 /** Fähigkeiten im Kampf: Abklingzeit und Wirkdauer in Sekunden. */
@@ -75,7 +87,17 @@ export const ABILITIES: Record<AbilityId, { cd: number; dur: number; hero?: Hero
   volley: { cd: 20, dur: 0, hero: 'mira' },
   charge: { cd: 25, dur: 6, hero: 'alma' },
   rally: { cd: 25, dur: 5 },
+  cleave: { cd: 22, dur: 0, hero: 'gerold' },
+  /** Zauber kosten Mana statt einen Helden zu brauchen. */
+  fireball: { cd: 15, dur: 0 },
+  icewall: { cd: 25, dur: 6 },
 };
+
+/** Mana-Kosten der Kampfzauber (wachsen mit der Burg). */
+export function spellMana(s: GameState, id: 'fireball' | 'icewall'): number {
+  const base = id === 'fireball' ? 15 : 20;
+  return Math.max(1, Math.round(base * (1 + 0.5 * (castleLevel(s) - 1)) * (1 - sumPct(s, (e) => (e.kind === 'spell' ? e.pct : 0)) / 100)));
+}
 
 /** Stärken und Schwächen: Schadensfaktor von Angreifer gegen Verteidiger. */
 export function counter(a: { key: string; cls: UnitClass }, d: { key: string; cls: UnitClass; big?: boolean }): number {
@@ -155,7 +177,7 @@ export function capacity(s: GameState, type: BuildingType): number {
 
 export function unitLocked(s: GameState, u: UnitType): boolean {
   const l = UNITS[u].unlock;
-  if (!l || s.settlement >= l.settlement) return false;
+  if (!l || (!l.path && s.settlement >= (l.settlement ?? 0))) return false;
   return !allEffects(s).some((e) => e.kind === 'unlock' && e.unit === u);
 }
 
@@ -206,11 +228,15 @@ export function trainTroops(s: GameState, dt: number) {
       pay(s, d.cost);
       s.army[u].count++;
       s.stats.trained++;
+      gainMastery(s, TRAIN_PATH[u] ?? 'general', TRAIN_PATH[u] ? 1 : 0.3);
       prog -= d.time;
     }
     s.training[b.id] = prog;
   }
 }
+
+/** Wer welche Einheiten ausbildet, lernt im passenden Weg (sonst Feldherr). */
+const TRAIN_PATH: Partial<Record<UnitType, Path>> = { ballista: 'builder', merc: 'merchant', golem: 'mage' };
 
 /* ---------------- Helden und Ausrüstung ---------------- */
 
@@ -235,7 +261,8 @@ export function giveHeroXp(h: Hero, xp: number) {
 export function unlockHeroes(s: GameState, ev: StepEvents) {
   for (const id of HERO_IDS) {
     if (s.heroes.some((h) => h.id === id)) continue;
-    if (castleLevel(s) >= HEROES[id].castle) {
+    const ok = id === 'gerold' ? s.buildings.some((b) => b.type === 'herohall') : castleLevel(s) >= HEROES[id].castle;
+    if (ok) {
       s.heroes.push(newHero(id));
       ev.hero = id;
     }
@@ -373,7 +400,7 @@ export function campUnits(power: number, rnd: () => number): Camp['units'] {
 
 function campSpot(s: GameState, rnd: () => number): { block: number; x: number; y: number } | null {
   const taken = new Set(s.camps.map((c) => c.block));
-  const blocks = frontierBlocks(s).filter((b) => !taken.has(b) && s.expedition?.block !== b);
+  const blocks = frontierBlocks(s).filter((b) => !taken.has(b) && s.expedition?.block !== b && !s.cursed?.includes(b));
   if (!blocks.length) return null;
   const block = blocks[Math.floor(rnd() * blocks.length)];
   const [bx, by] = blockXY(block);
@@ -486,7 +513,23 @@ export function armyPower(s: GameState, f: Formation = s.formation): number {
     const st = heroStats(s, h);
     p += unitPower(st.hp, st.atk);
   }
+  const tw = towerGuards(s);
+  if (tw) {
+    const st = towerStats(s);
+    // Türme können nicht getroffen werden: zählen etwas mehr als gleich viele Schützen
+    p += tw * unitPower(st.hp, st.atk) * 1.2;
+  }
   return p;
+}
+
+/** Schützen auf den Wachtürmen (Baumeister): schießen in jedem Kampf mit. */
+export function towerGuards(s: GameState): number {
+  return s.buildings.reduce((a, b) => a + (BUILDINGS[b.type].guards ?? 0) * b.level, 0);
+}
+
+export function towerStats(s: GameState) {
+  const d = UNITS.archer;
+  return { hp: d.hp, atk: d.atk * (1 + armyPct(s, 'atk') + s.forge.weapons * FORGE_STEP) };
 }
 
 /** Ab diesem Kräfteverhältnis gilt das Heer als gut vorbereitet (etwa 80 % Siegchance ohne Eingreifen). */

@@ -1,10 +1,10 @@
 /** Fenster rund um Dynastien: Erbenwahl, Segen, Ereignisse, Haus, Ende, Vermächtnis und Chronik (nur HTML). */
 import { blessingById, LEGACY, traitById } from '../game/dynastyData';
-import { canShopLegacy, fameParts, fameSum, legacyCost, legacyLevel, legacyProblem, maxLives } from '../game/dynasty';
+import { canShopLegacy, fameParts, fameSum, legacyCost, legacyLevel, legacyMasteryNeed, legacyProblem, maxLives } from '../game/dynasty';
 import { eventById, optionProblem, outcomeOf } from '../game/events';
 import type { Outcome } from '../game/events';
-import { RESOURCES } from '../game/types';
-import type { ChronicleEntry, Cost, GameState, Heir } from '../game/types';
+import { PATHS, RESOURCES } from '../game/types';
+import type { ChronicleEntry, Cost, GameState, Heir, Path } from '../game/types';
 import { crestUrl, portraitUrl } from '../render/portraits';
 import { livesHtml } from './armyUi';
 import { img, resIcon } from './icons';
@@ -165,6 +165,7 @@ export function legacyHtml(s: GameState): string {
     let act = '';
     if (p === 'max') act = `<span class="good small">${D.legacyMax}</span>`;
     else if (p === 'requires') act = `<span class="muted small">${D.legacyRequires(D.legacy[d.requires!]?.[0] ?? '')}</span>`;
+    else if (p === 'mastery') act = `<span class="muted small">${D.legacyMastery(D.paths[d.path!], legacyMasteryNeed(m, d.id))}</span>`;
     else if (shop) act = `<button class="btn ${p ? '' : 'primary'}" data-d="buy" data-id="${d.id}" ${p ? 'disabled' : ''}>${D.legacyBuy(legacyCost(m, d.id)!)}</button>`;
     else act = `<span class="muted small">${legacyCost(m, d.id)} ${D.fameShort}</span>`;
     return `<div class="legacy${l ? ' has' : ''}"><div><b>${name}</b><div class="small">${D.legacyLevel(l, max)}</div><div class="muted small">${info}</div></div>${act}</div>`;
@@ -181,7 +182,14 @@ function chronicleEntry(c: ChronicleEntry): string {
     <div class="small">${D.endReasonShort[c.reason]} · ${D.fame(c.fame)}</div>
     <div class="muted small">${D.chronicleLine(c)}</div>
     <div class="muted small">${D.landscape[c.landscape] ?? ''} · ${D.seed(c.seed % 100000)} · ${D.played(duration(c.playSeconds))}</div>
-    ${c.heir.traits.length ? `<div class="muted small">${c.heir.traits.map((t) => D.heirTraits[t]?.[0] ?? t).join(', ')}</div>` : ''}</div></div>`;
+    ${c.heir.traits.length ? `<div class="muted small">${c.heir.traits.map((t) => D.heirTraits[t]?.[0] ?? t).join(', ')}</div>` : ''}
+    ${c.mastery ? `<div class="muted small">${chronicleWays(c.mastery)}</div>` : ''}</div></div>`;
+}
+
+/** Spielwege einer Dynastie: der stärkste zuerst, nur Wege mit Meisterschaft. */
+function chronicleWays(m: Record<Path, number>): string {
+  const list = PATHS.filter((p) => m[p] > 0).sort((a, b) => m[b] - m[a]);
+  return list.length ? `${T.ways.title}: ${list.map((p) => `${D.paths[p]} ${m[p]}`).join(', ')}` : '';
 }
 
 export function chronicleHtml(s: GameState): string {

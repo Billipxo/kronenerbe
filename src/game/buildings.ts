@@ -1,4 +1,5 @@
-import type { BuildingType, CitizenClass, Cost, Need, Resource, Terrain, UnitType } from './types';
+import type { Effect } from './research';
+import type { BuildingType, CitizenClass, Cost, Need, Path, Resource, Terrain, UnitType } from './types';
 
 export interface NeighborBonus {
   /** Bonus für jedes passende Nachbargebäude … */
@@ -11,7 +12,7 @@ export interface NeighborBonus {
   max: number;
 }
 
-export type Category = 'home' | 'raw' | 'craft' | 'service' | 'military';
+export type Category = 'home' | 'raw' | 'craft' | 'service' | 'military' | 'path';
 
 export interface BuildingDef {
   type: BuildingType;
@@ -53,7 +54,13 @@ export interface BuildingDef {
   trains?: UnitType[];
   capacity?: { base: number; perLevel: number };
   /** Freischaltung. */
-  unlock?: { craftsmen?: number; settlement?: number };
+  unlock?: { craftsmen?: number; settlement?: number; castle?: number; path?: Path; level?: number };
+  /** Nur einmal je Dynastie (Wunderbauten). */
+  unique?: boolean;
+  /** Dauerhafte Wirkung je nach Stufe (Wunderbauten). */
+  wonder?: (level: number) => Effect[];
+  /** Schießt im Kampf mit (Wachturm): Schützen je Stufe. */
+  guards?: number;
 }
 
 export const COST_GROWTH = 1.15;
@@ -189,17 +196,75 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     cost: { wood: 350, stone: 250, iron: 30, gold: 200 }, upgradeCost: { wood: 300, stone: 250, iron: 20, gold: 200 },
     workers: 3, terrain: land, noisy: true, trains: ['catapult'], capacity: { base: 2, perLevel: 1 }, unlock: { settlement: 2 },
   },
+  /* ---------- Etappe 5: Spielwege ---------- */
+  market: {
+    type: 'market', category: 'path', buildable: true, maxLevel: 5,
+    cost: { wood: 200, stone: 120, gold: 150 }, upgradeCost: { wood: 200, stone: 150, gold: 200 }, copyGrowth: 2,
+    workers: 2, terrain: land, unlock: { castle: 2 },
+  },
+  magetower: {
+    type: 'magetower', category: 'path', buildable: true, maxLevel: 5,
+    cost: { wood: 120, stone: 200, gold: 150 }, upgradeCost: { wood: 150, stone: 250, gold: 200 },
+    produces: [{ res: 'mana', perSec: 0.04 }], workers: 2, terrain: land, unlock: { castle: 2 },
+    trains: ['golem'], capacity: { base: 3, perLevel: 1 },
+    neighborBonus: [{ terrain: 'water', pct: 10, max: 20 }],
+  },
+  tower: {
+    type: 'tower', category: 'path', buildable: true, maxLevel: 5, copyGrowth: 1.3,
+    cost: { wood: 80, stone: 160, gold: 60 }, upgradeCost: { wood: 100, stone: 200, gold: 100 },
+    workers: 1, terrain: land, serves: { need: 'safety', radius: 3 }, guards: 4,
+    trains: ['ballista'], capacity: { base: 2, perLevel: 1 }, unlock: { path: 'builder', level: 2 },
+  },
+  herohall: {
+    type: 'herohall', category: 'path', buildable: true, maxLevel: 5, unique: true,
+    cost: { wood: 400, stone: 400, gold: 500 }, upgradeCost: { wood: 300, stone: 300, gold: 400 },
+    workers: 2, terrain: land, unlock: { path: 'general', level: 2 },
+  },
+  warschool: {
+    type: 'warschool', category: 'path', buildable: true, maxLevel: 5,
+    cost: { wood: 500, stone: 400, iron: 40, gold: 500 }, upgradeCost: { wood: 300, stone: 300, iron: 30, gold: 300 },
+    workers: 3, terrain: land, noisy: true, trains: ['knight'], capacity: { base: 4, perLevel: 2 }, unlock: { path: 'general', level: 3 },
+  },
+  mercs: {
+    type: 'mercs', category: 'path', buildable: true, maxLevel: 5,
+    cost: { wood: 300, stone: 200, gold: 600 }, upgradeCost: { wood: 200, stone: 150, gold: 500 },
+    workers: 1, terrain: land, noisy: true, trains: ['merc'], capacity: { base: 10, perLevel: 5 }, unlock: { path: 'merchant', level: 4, castle: 2 },
+  },
+  garden: {
+    type: 'garden', category: 'path', buildable: true, maxLevel: 3, unique: true,
+    cost: { wood: 1200, stone: 800, fish: 600, gold: 800 }, upgradeCost: {},
+    levelCosts: [{ wood: 2400, stone: 1600, bread: 600, gold: 1600 }, { wood: 4000, stone: 3000, bread: 1200, gold: 3000 }],
+    workers: 4, terrain: land, unlock: { path: 'builder', level: 3, castle: 3 },
+    wonder: (l) => [{ kind: 'happy', pct: 6 * l }, { kind: 'prodAll', pct: 4 * l }],
+  },
+  cathedral: {
+    type: 'cathedral', category: 'path', buildable: true, maxLevel: 3, unique: true,
+    cost: { wood: 800, stone: 1600, gold: 1000 }, upgradeCost: {},
+    levelCosts: [{ wood: 1600, stone: 3200, iron: 100, gold: 2000 }, { wood: 3000, stone: 5000, iron: 300, gold: 4000 }],
+    workers: 4, terrain: land, serves: { need: 'fun', radius: 5 }, unlock: { path: 'builder', level: 3, castle: 3 },
+    wonder: (l) => [{ kind: 'happy', pct: 4 * l }, ...(l >= 3 ? [{ kind: 'lives', n: 1 } as Effect] : [])],
+  },
+  observatory: {
+    type: 'observatory', category: 'path', buildable: true, maxLevel: 3, unique: true,
+    cost: { wood: 1000, stone: 1000, gold: 1200 }, upgradeCost: {},
+    levelCosts: [{ wood: 2000, stone: 2000, iron: 80, gold: 2400 }, { wood: 3600, stone: 3600, iron: 200, gold: 4000 }],
+    workers: 4, terrain: land, unlock: { path: 'builder', level: 3, castle: 3 },
+    wonder: (l) => [{ kind: 'research', pct: 15 * l }, { kind: 'prod', types: ['magetower'], pct: 15 * l }],
+  },
 };
+
+export const WONDERS: BuildingType[] = ['garden', 'cathedral', 'observatory'];
 
 /** Reihenfolge im Baumenü. */
 export const BUILD_MENU: BuildingType[] = [
   'house', 'woodcutter', 'farm', 'fisher', 'quarry', 'well', 'mill', 'bakery', 'storehouse', 'guardhouse', 'tavern', 'mine', 'smelter', 'smithy',
   'barracks', 'range', 'scout', 'stable', 'workshop',
+  'market', 'magetower', 'tower', 'herohall', 'warschool', 'mercs', 'garden', 'cathedral', 'observatory',
 ];
 
 /** Reihenfolge, in der die Gebäude pro Takt arbeiten: erst Rohstoffe, dann Verarbeitung entlang der Ketten. */
 export const PRODUCTION_ORDER: BuildingType[] = [
-  'castle', 'woodcutter', 'quarry', 'farm', 'fisher', 'mine', 'mill', 'smelter', 'bakery', 'smithy',
+  'castle', 'woodcutter', 'quarry', 'farm', 'fisher', 'mine', 'magetower', 'mill', 'smelter', 'bakery', 'smithy',
 ];
 
 /** Grundgröße des Lagers je Rohstoff, abhängig von der Burgstufe. */

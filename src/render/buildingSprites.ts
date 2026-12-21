@@ -595,6 +595,236 @@ function workshop(c: Ctx, L: number) {
   if (L >= 4) catapultModel(c, 5, 0);
 }
 
+/* ---------- Etappe 5: Gebäude der vier Spielwege ---------- */
+
+/** Marktstand mit Stoffdach. */
+function stall(c: Ctx, x: number, y: number, a: Col, b: Col) {
+  const { p, P } = c;
+  for (const [dx, dy] of [[0, 0], [4, 0], [4, -3]] as Pt[]) p.line(P(x + dx, y + dy, 0), P(x + dx, y + dy, 5), 't1');
+  box(c, x, x + 4, y - 3, y, 0, 2, 't2', 'e3', 'e3');
+  p.poly([P(x - 0.5, y + 0.5, 5), P(x + 4.5, y + 0.5, 5), P(x + 4.5, y - 3.5, 7), P(x - 0.5, y - 3.5, 7)], (xx) => (Math.floor(xx / 2) % 2 ? a : b));
+  const [gx, gy] = P(x + 1.5, y - 1, 2);
+  p.rect(gx - 1, gy - 1, 3, 1, 'a2');
+  p.set(gx + 2, gy - 1, 'f2');
+}
+
+function market(c: Ctx, L: number, frame: number) {
+  if (L >= 3) house(c, { x0: -8, x1: 0, y0: -8, y1: -3, h: 8, roofH: 5, wallL: 'pl0', wallR: 'pl1', timber: 't1', roof: ['r0', 'r1', 'r2'], windows: 2 });
+  stall(c, -6, 4, 'r1', 'pl2');
+  stall(c, 2, 2, 'b1', 'pl2');
+  if (L >= 2) stall(c, 2, -4, 'y1', 'pl2');
+  sack(c, -1, 6);
+  barrel(c, 6, 6);
+  if (L >= 2) crate(c, -2, 1);
+  if (L >= 4) sack(c, 0, 7), barrel(c, 7, 4);
+  flag(c, c.P(-1, 3, 0), frame, 'y0', 'y2');
+}
+
+function magetower(c: Ctx, L: number, frame: number) {
+  const { p, P } = c;
+  const h = 18 + Math.min(L, 5) * 2;
+  const stoneL = brick('s1', 's0');
+  const stoneR = brick('s2', 's1');
+  box(c, -4, 4, -4, 4, 0, h, stoneL, stoneR, 's2');
+  // Spitzdach in Lila
+  const z = h;
+  p.poly([P(-5, 5, z), P(5, 5, z), P(0, 0, z + 12)], 'v0');
+  p.poly([P(5, 5, z), P(5, -5, z), P(0, 0, z + 12)], 'violet');
+  p.set(...P(0, 0, z + 13), 'v2');
+  // Leuchtende Fenster
+  const glowCol: Col = frame === 1 ? 'v2' : 'violet';
+  winL(c, 4, -1, h - 7, 2, 4, glowCol, 's0');
+  winR(c, 4, -1, h - 14, 2, 4, glowCol);
+  winL(c, 4, -2, 0, 3, 5, 't1', 's0');
+  // Schwebende Funken
+  const [sx, sy] = P(0, 0, z + 16 + frame);
+  p.set(sx - 3, sy + (frame % 2), 'v2');
+  p.set(sx + 4, sy + 2 - (frame % 2), 'violet');
+  if (L >= 3) { p.blob(...P(6, 5, 2), 2, 2, (x) => (x % 2 ? 'violet' : 'v2')); }
+}
+
+/** Kleine Balliste oben auf dem Turm. */
+function ballistaModel(c: Ctx, x: number, y: number, z: number) {
+  const { p, P } = c;
+  const [sx, sy] = P(x, y, z);
+  p.rect(sx - 3, sy - 2, 7, 2, 't1');
+  p.line([sx - 4, sy - 5], [sx + 1, sy - 2], 't0');
+  p.line([sx - 4, sy + 1], [sx + 1, sy - 2], 't0');
+  p.line([sx - 2, sy - 3], [sx + 5, sy - 3], 's3');
+}
+
+function tower(c: Ctx, L: number, frame: number) {
+  const h = 16 + Math.min(L, 5) * 2;
+  const stoneL = brick('s1', 's0');
+  const stoneR = brick('s2', 's1');
+  box(c, -4, 4, -4, 4, 0, h, stoneL, stoneR, 's2');
+  crenels(c, -4, 4, -4, 4, h, stoneL);
+  winL(c, 4, -1, h - 6, 1.5, 3, 'outline');
+  winR(c, 4, -1, h - 9, 1.5, 3, 'outline');
+  winL(c, 4, -2, 0, 3, 5, 't1', 't0');
+  ballistaModel(c, 0, 0, h);
+  if (L >= 3) banner(c, 4, 1.5, h - 2);
+  if (L >= 4) flag(c, c.P(-3, -3, h + 2), frame, 'b1', 'b2');
+}
+
+function herohall(c: Ctx, L: number, frame: number) {
+  const { p, P } = c;
+  house(c, {
+    x0: -8, x1: 6, y0: -7, y1: 1, h: 11, roofH: 7, storeys: 2,
+    wallL: 's2', wallR: 's3', roof: ['y0', 'y1', 'y2'], windows: 3,
+  });
+  // Säulen vor dem Tor
+  for (const x of [-3, 1]) box(c, x, x + 1, 2, 3, 0, 9, 'pl1', 'pl2', 'pl2');
+  p.poly([P(-4, 3.5, 9), P(3, 3.5, 9), P(-0.5, 3.5, 12)], 'y1');
+  winL(c, 1, -2, 0, 2.5, 6, 'outline', 'y0');
+  banner(c, 1, -7, 10);
+  banner(c, 1, 3.5, 10);
+  // Statue
+  const [sx, sy] = P(5, 6);
+  p.rect(sx - 2, sy - 2, 5, 2, 's1');
+  p.rect(sx - 1, sy - 8, 3, 6, 's2');
+  p.set(sx, sy - 9, 's3');
+  p.line([sx + 2, sy - 7], [sx + 2, sy - 12], 's3');
+  if (L >= 2) flag(c, P(6, -7, 18), frame, 'y0', 'y2');
+}
+
+function warschool(c: Ctx, L: number, frame: number) {
+  house(c, {
+    x0: -8, x1: 3, y0: -8, y1: -2, h: 9, roofH: 6, storeys: 2,
+    wallL: 's1', wallR: 's2', roof: ['b0', 'b1', 'b2'], windows: 2, chimney: L >= 2,
+  });
+  // Turnierschranke mit Schilden
+  const { p, P } = c;
+  p.line(P(-7, 4, 3), P(1, 4, 3), 't1');
+  for (const x of [-7, -3, 1]) p.line(P(x, 4, 0), P(x, 4, 3), 't0');
+  for (const [i, x] of [-5, -1].entries()) {
+    const [sx, sy] = P(x, 4.2, 4);
+    p.rect(sx - 1, sy - 3, 3, 4, i ? 'r1' : 'b1');
+    p.set(sx, sy - 2, 'y1');
+  }
+  dummy(c, 5, 4);
+  rack(c, 4, -1, 2 + Math.min(2, L));
+  flag(c, P(3, -8, 17), frame, 'r1', 'r2');
+}
+
+function mercs(c: Ctx, L: number, frame: number) {
+  const { p, P } = c;
+  const tent = (x: number, y: number, a: Col, b: Col, hh = 9) => {
+    p.poly([P(x - 4, y + 3), P(x + 3, y + 3), P(x, y, hh)], a);
+    p.poly([P(x + 3, y + 3), P(x + 3, y - 4), P(x, y, hh)], b);
+    const [dx, dy] = P(x - 0.5, y + 3);
+    p.rect(dx - 1, dy - 4, 2, 4, 'outline');
+  };
+  tent(-3, -3, 'y0', 'y1', 11);
+  tent(4, -5, 'b0', 'b1');
+  if (L >= 3) tent(-6, 3, 'r0', 'r1');
+  // Feuer
+  const [fx, fy] = P(3, 4);
+  p.rect(fx - 3, fy - 1, 6, 1, 't0');
+  p.set(fx - 1, fy - 2 - (frame % 2), 'a1'); p.set(fx, fy - 3 - ((frame + 1) % 2), 'a2'); p.set(fx + 1, fy - 2, 'a1');
+  c.smoke.push([fx - c.cx, fy - 4 - c.cy]);
+  // Goldkiste und Waffenständer
+  crate(c, 5, 6);
+  const [gx, gy] = P(6.2, 7.2, 2.4);
+  p.rect(gx - 1, gy - 1, 3, 1, 'y2');
+  rack(c, -7, -6, 2 + Math.min(2, L));
+  flag(c, P(-1, 6, 0), frame, 'y1', 'y2');
+}
+
+function hedge(c: Ctx, x0: number, x1: number, y0: number, y1: number) {
+  box(c, x0, x1, y0, y1, 0, 2, 'f1', 'f2', 'f2');
+}
+
+function garden(c: Ctx, L: number, frame: number) {
+  const { p, P } = c;
+  // Weg
+  p.poly([P(-1.5, -9), P(1.5, -9), P(1.5, 9), P(-1.5, 9)], 'pl0');
+  p.poly([P(-9, -1.5), P(9, -1.5), P(9, 1.5), P(-9, 1.5)], 'pl0');
+  hedge(c, -9, -2, -9, -8); hedge(c, -9, -8, -8, -2);
+  hedge(c, 2, 9, 8, 9); hedge(c, 8, 9, 2, 8);
+  if (L >= 2) { hedge(c, 2, 9, -9, -8); hedge(c, -9, -2, 8, 9); }
+  // Blumenbeete
+  const beds: Pt[] = L >= 2 ? [[-5, -5], [5, 5], [5, -5], [-5, 5]] : [[-5, -5], [5, 5]];
+  for (const [i, [x, y]] of beds.entries()) {
+    const [sx, sy] = P(x, y);
+    p.blob(sx, sy - 1, 4, 2, (xx, yy) => ((xx + yy + i) % 3 === 0 ? (['pink', 'y2', 'violet', 'r2'] as Col[])[i] : 'g2'));
+  }
+  // Brunnen in der Mitte
+  const [fx, fy] = P(0, 0);
+  p.blob(fx, fy - 1, 5, 2.5, 's2');
+  p.blob(fx, fy - 1, 3.5, 1.5, frame % 2 ? 'w2' : 'w1');
+  p.rect(fx, fy - 6, 1, 5, 's3');
+  p.set(fx - 1 + (frame % 2), fy - 7, 'w3');
+  p.set(fx + 1 - (frame % 2), fy - 7, 'foam');
+  if (L >= 3) {
+    // Pavillon hinten und Rosenbogen
+    for (const [x, y] of [[-8, -8], [-4, -8], [-8, -4]] as Pt[]) p.line(P(x, y, 0), P(x, y, 8), 'pl2');
+    p.poly([P(-9, -3, 8), P(-3, -3, 8), P(-6, -6, 13)], 'b1');
+    p.poly([P(-3, -3, 8), P(-3, -9, 8), P(-6, -6, 13)], 'b2');
+    const [ax, ay] = P(0, 9);
+    for (let i = -3; i <= 3; i++) p.set(ax + i, ay - 7 + Math.round((i * i) / 3), i % 2 ? 'pink' : 'f2');
+  }
+}
+
+function cathedral(c: Ctx, L: number, frame: number) {
+  const { p, P } = c;
+  const stoneL = brick('pl0', 's2');
+  const stoneR = brick('pl1', 's2');
+  const h = 14;
+  // Schiff
+  box(c, -9, 3, -5, 3, 0, h, stoneL, stoneR, 'pl1');
+  p.poly([P(-10, -1, h + 8), P(4, -1, h + 8), P(4, 4, h - 1), P(-10, 4, h - 1)], 's1');
+  p.poly([P(4, 4, h - 1), P(4, -6, h - 1), P(4, -1, h + 8)], 'pl1');
+  for (const x of [-7, -4, -1]) winL(c, 3, x, 5, 1.5, 5, frame === 1 ? 'b2' : 'b1', 's1');
+  if (L >= 2) {
+    // Turm vorn rechts
+    const th = L >= 3 ? 30 : 22;
+    box(c, 3, 9, -3, 3, 0, th, stoneL, stoneR, 'pl1');
+    winL(c, 3, 4.5, 0, 3, 7, 't1', 's1');
+    winR(c, 9, -1, th - 8, 2, 4, 'outline');
+    p.poly([P(2.5, 3.5, th), P(9.5, 3.5, th), P(6, 0, th + (L >= 3 ? 14 : 6))], 's1');
+    p.poly([P(9.5, 3.5, th), P(9.5, -3.5, th), P(6, 0, th + (L >= 3 ? 14 : 6))], 's2');
+    if (L >= 3) {
+      // Rosenfenster und goldenes Kreuz
+      const [rx, ry] = P(6, 3, th - 12);
+      p.blob(rx, ry, 2.5, 2.5, (x, y) => ((x + y) % 2 ? 'r2' : 'b2'));
+      const [kx, ky] = P(6, 0, th + 14);
+      p.rect(kx, ky - 4, 1, 4, 'y2'); p.rect(kx - 1, ky - 3, 3, 1, 'y2');
+    }
+  } else {
+    // Baugerüst
+    for (const x of [4, 8]) p.line(P(x, 3, 0), P(x, 3, 16), 't1');
+    for (const z of [5, 10, 15]) p.line(P(4, 3, z), P(8, 3, z), 't2');
+    stones(c, 6, 6, 3);
+  }
+}
+
+function observatory(c: Ctx, L: number, frame: number) {
+  const { p, P } = c;
+  const stoneL = brick('s1', 's0');
+  const stoneR = brick('s2', 's1');
+  const h = 12 + Math.min(L, 3) * 4;
+  // Nebengebäude
+  box(c, -9, -3, -2, 5, 0, 7, stoneL, stoneR, 's2');
+  p.poly([P(-9.5, 5.5, 7), P(-2.5, 5.5, 7), P(-2.5, -2.5, 7), P(-9.5, -2.5, 7)], 'b0');
+  // Turm mit Kuppel
+  box(c, -3, 5, -5, 3, 0, h, stoneL, stoneR, 's2');
+  winL(c, 3, -1, 0, 3, 5, 't1', 's0');
+  winL(c, 3, 0, h - 6, 1.5, 3, 'y1');
+  const [dx, dy] = P(1, -1, h);
+  p.blob(dx, dy - 2, 7, 6, (x, y) => (y > dy - 2 ? null : x < dx - 2 ? 'b0' : x < dx + 2 ? 'b1' : 'b2'));
+  p.rect(dx - 7, dy - 2, 15, 1, 's0');
+  // Spalt und Fernrohr
+  p.rect(dx, dy - 8, 1, 6, 'outline');
+  p.line([dx, dy - 5], [dx + 7, dy - 11], 'y0');
+  p.line([dx + 1, dy - 5], [dx + 8, dy - 11], 'y1');
+  // Sterne
+  const tw = (frame % 2) as number;
+  p.set(dx - 6, dy - 14 + tw, 'y2');
+  if (L >= 2) p.set(dx + 10, dy - 16, tw ? 'y2' : 'foam');
+  if (L >= 3) { p.set(dx - 10, dy - 10, 'v2'); flag(c, P(-6, 1, 7), frame, 'b1', 'b2'); }
+}
+
 function draw(type: BuildingType, level: number, frame: number, c: Ctx) {
   const L = level;
   switch (type) {
@@ -706,6 +936,15 @@ function draw(type: BuildingType, level: number, frame: number, c: Ctx) {
     case 'workshop':
       workshop(c, L);
       break;
+    case 'market': market(c, L, frame); break;
+    case 'magetower': magetower(c, L, frame); break;
+    case 'tower': tower(c, L, frame); break;
+    case 'herohall': herohall(c, L, frame); break;
+    case 'warschool': warschool(c, L, frame); break;
+    case 'mercs': mercs(c, L, frame); break;
+    case 'garden': garden(c, L, frame); break;
+    case 'cathedral': cathedral(c, L, frame); break;
+    case 'observatory': observatory(c, L, frame); break;
     case 'fisher': {
       house(c, {
         x0: -6, x1: L >= 3 ? 2 : 1, y0: -6, y1: L >= 3 ? 1 : 0, h: L >= 4 ? 8 : 6, roofH: 5,
@@ -737,11 +976,12 @@ function draw(type: BuildingType, level: number, frame: number, c: Ctx) {
   }
 }
 
-const FRAMES: Partial<Record<BuildingType, number>> = { castle: 3, farm: 4, house: 3, mill: 4, smelter: 3, smithy: 3, guardhouse: 3, barracks: 3, scout: 3 };
+const FRAMES: Partial<Record<BuildingType, number>> = { castle: 3, farm: 4, house: 3, mill: 4, smelter: 3, smithy: 3, guardhouse: 3, barracks: 3, scout: 3,
+  market: 3, magetower: 3, tower: 3, herohall: 3, warschool: 3, mercs: 3, garden: 2, cathedral: 2, observatory: 3 };
 
 export function buildingSprite(type: BuildingType, level: number): BuildingSprite {
   const W = 44;
-  const H = type === 'castle' ? 76 : type === 'scout' ? 64 : 52;
+  const H = type === 'castle' || type === 'cathedral' ? 76 : type === 'scout' || type === 'magetower' || type === 'tower' || type === 'observatory' ? 64 : 52;
   const cx = 22, cy = H - 10;
   const smoke: Pt[] = [];
   const n = FRAMES[type] ?? 1;

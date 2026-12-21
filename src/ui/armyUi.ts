@@ -6,6 +6,7 @@ import {
   HEROES, heroReady, heroXpNeed, HERO_MAX_LEVEL, housed, itemWorn, nextTrainee, PREPARED_RATIO, rankOf, scoutLevel, scrapItem, smithyLevel,
   targetOf, unequip, UNITS, unitLocked,
 } from '../game/military';
+import { UNIT_PERK } from '../game/paths';
 import { canAfford } from '../game/sim';
 import { ENEMY_TYPES, HERO_IDS, RESOURCES, UNIT_TYPES } from '../game/types';
 import type { ArmyKey, Building, Camp, Cost, GameState, HeroId, ItemSlot, UnitType } from '../game/types';
@@ -37,7 +38,11 @@ export function trainingHtml(s: GameState, b: Building): string {
     status = canAfford(s, u.cost) ? T.army.training(T.units[next], duration(u.time / 1.1 ** (b.level - 1))) : T.army.trainingWait;
   }
   const rows = d.trains.map((u) => {
-    if (unitLocked(s, u)) return `<div class="trow off"><b>${T.units[u]}</b><span class="muted">${T.army.locked(T.settlement[UNITS[u].unlock!.settlement])}</span></div>`;
+    if (unitLocked(s, u)) {
+      const perk = UNIT_PERK[u];
+      const why = perk ? T.lockPath(T.dyn.paths[perk[0]], perk[1]) : T.army.locked(T.settlement[UNITS[u].unlock!.settlement ?? 2]);
+      return `<div class="trow off"><b>${T.units[u]}</b><span class="muted">${why}</span></div>`;
+    }
     const t = s.army[u];
     const tgt = targetOf(s, u);
     return `<div class="trow"><div><b>${T.units[u]}</b> <span class="muted small">${T.ranks[rankOf(t)]}</span><br><span class="muted small">${T.unitInfo[u]}</span>

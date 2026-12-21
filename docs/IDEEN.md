@@ -12,3 +12,6 @@ Ideen, die nicht in der Vorgabe stehen. Umsetzen nur nach Rückfrage.
 - **Truppen-Vorschläge:** Im Lagerfenster ein Knopf „Passende Truppen ausbilden“, der die Ziele nach den Kontern setzt.
 - **Chronik als Bild teilen:** Eine Dynastie mit Wappen und Zahlen als kleines Pixelbild speichern.
 - **Stammbaum:** Die Erben aller Dynastien als Baum mit Porträts, statt nur als Liste.
+- **Handelsrouten auf der Karte:** Karawanen als kleine Wagen, die vom Markt zum Inselrand fahren.
+- **Zauberbuch:** Weitere Wirtschaftszauber, die man im Magie-Zweig erforscht.
+- **Wunder als Ziel der Dynastie:** Eine Dynastie endet siegreich, wenn alle drei Wunder fertig sind (andere Siegart als der Endboss).

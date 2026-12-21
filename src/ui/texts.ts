@@ -32,7 +32,10 @@ function effectText(e: Effect): string {
     case 'offline': return `Offline-Zeit +${e.hours} Stunden`;
     case 'lives': return `Burg +${e.n} Leben`;
     case 'bless': return `Seltene Segen ${sign(e.pct)} % häufiger`;
-    case 'unlock': return 'Schwertkämpfer schon im Dorf';
+    case 'unlock': return e.unit === 'sword' ? 'Schwertkämpfer schon im Dorf' : `${T.units[e.unit]} freigeschaltet`;
+    case 'trade': return `Bessere Preise am Markt ${sign(e.pct)} %`;
+    case 'spell': return `Zauber kosten ${e.pct} % weniger Mana`;
+    case 'mastery': return `${DYN.paths[e.path]}-Meisterschaft ${sign(e.pct)} % schneller`;
   }
 }
 
@@ -58,7 +61,7 @@ const DYN = {
     patron: ['Gönnerhaft', 'Gönnerhafte'], pathfinder: ['Pfadfinder', 'Pfadfinder', 'Pfadfinderin'],
   } as Record<string, string[]>,
   paths: { builder: 'Baumeister', general: 'Feldherr', merchant: 'Händler', mage: 'Magier' } satisfies Record<Path, string>,
-  leaningInfo: 'Neigung zu einem Spielweg. Die Spielwege kommen mit der nächsten Etappe.',
+  leaningInfo: 'Neigung zu einem Spielweg: Dessen Meisterschaft startet auf Stufe 1 und wächst 50 % schneller.',
   heirName: (h: Heir) => {
     const t = h.traits[0] && DYN.heirTraits[h.traits[0]];
     const base = DYN.names[h.name] ?? '?';
@@ -103,6 +106,10 @@ const DYN = {
     lineage: ['Stammbaum', 'Neue Eigenschaften für Erben (6 je Stufe).'],
     court: ['Großer Hof', 'Vier statt drei Erben zur Wahl.'],
     oracle: ['Orakel', 'Segen einmal mehr neu würfeln je Stufe.'],
+    guildBuilder: ['Baumeisterzunft', 'Baumeister-Meisterschaft startet eine Stufe höher je Stufe.'],
+    guildGeneral: ['Kriegsakademie', 'Feldherr-Meisterschaft startet eine Stufe höher je Stufe.'],
+    guildMerchant: ['Handelshaus', 'Händler-Meisterschaft startet eine Stufe höher je Stufe.'],
+    guildMage: ['Arkanes Erbe', 'Magier-Meisterschaft startet eine Stufe höher je Stufe.'],
   } as Record<string, [string, string]>,
   legacyTitle: 'Vermächtnis',
   legacyInfo: 'Ruhm aus allen Dynastien kaufst du hier dauerhafte Boni. Sie gelten ab der nächsten Dynastie.',
@@ -111,11 +118,13 @@ const DYN = {
   legacyBuy: (c: number) => `Kaufen: ${c} Ruhm`,
   legacyMax: 'Voll ausgebaut',
   legacyRequires: (n: string) => `Erst: ${n}`,
+  legacyMastery: (p: string, l: number) => `Erst eine Dynastie mit ${p}-Meisterschaft ${l}`,
   legacyBought: (n: string) => `Vermächtnis: ${n}`,
   fame: (n: number) => `Ruhm: ${n}`,
   fameShort: 'Ruhm',
   fameParts: {
     settlement: 'Siedlungsstufe', castle: 'Burgstufe', citizens: 'Bürger', battles: 'Gewonnene Kämpfe', research: 'Forschung', boss: 'Räuberkönig besiegt',
+    mastery: 'Meisterschaften', wonders: 'Wunderbauten',
   } as Record<string, string>,
   fameNow: 'Ruhm, wenn die Dynastie jetzt endet:',
   chooseHeir: 'Wähle deinen Erben',
@@ -210,11 +219,114 @@ const DYN = {
   later: 'Später',
 };
 
+/* ---------------- Etappe 5: Spielwege ---------------- */
+
+const WAYS = {
+  title: 'Spielwege',
+  info: 'Jeder Weg hat eine Meisterschaft von 0 bis 5. Sie wächst, wenn du seine Gebäude und Methoden nutzt, und schaltet Neues frei.',
+  leaning: 'Neigung deines Herrschers',
+  level: (l: number) => `Stufe ${l}`,
+  max: 'Meister!',
+  next: (pts: number, need: number) => `${Math.floor(pts)} von ${need} Punkten`,
+  levelUp: (p: string, l: number) => `${p}-Meisterschaft Stufe ${l}!`,
+  how: {
+    builder: 'Wächst mit Häusern, Versorgung, Siedlern, Türmen, Wunderbauten und Forschung in Wirtschaft und Bauwesen.',
+    general: 'Wächst mit Siegen, Ausbildung, Militärgebäuden und Militär-Forschung.',
+    merchant: 'Wächst mit Handel am Markt, Karawanen, Tribut, Landkauf und Handels-Forschung.',
+    mage: 'Wächst mit Mana, Zaubern, gereinigtem Land und Magie-Forschung.',
+  } satisfies Record<Path, string>,
+  perks: {
+    settlers: ['Siedlerzüge', 'Siedler sind 25 % schneller und neues Land 25 % billiger.'],
+    tower: ['Wachtürme', 'Wachtürme schießen in jedem Kampf mit und können nicht fallen.'],
+    wonders: ['Wunderbauten', 'Drei Wunderbauten mit großen Dauerwirkungen (ab Burgstufe 3).'],
+    ballista: ['Ballisten', 'Wachtürme bauen günstige Ballisten.'],
+    masterwork: ['Meisterbau', 'Ausbauten 20 % und neue Gebäude 10 % billiger.'],
+    conquer: ['Eroberung', 'Besiegst du ein Lager, gehört sein Gebiet dir.'],
+    herohall: ['Heldenhalle', 'Ein vierter Held, Gerold, und 50 % mehr Helden-Erfahrung.'],
+    warschool: ['Kriegsschule', 'Elite-Ritter und 50 % mehr Erfahrung für Truppen.'],
+    spoils: ['Siegesbeute', '50 % mehr Beute und vier statt drei Segen zur Wahl.'],
+    glory: ['Feldherrenruhm', 'Truppen 15 % stärker im Angriff und im Leben.'],
+    tribute: ['Tribut', 'Zahle einem Lager Gold, damit es abzieht. Ohne Beute und ohne Segen.'],
+    caravans: ['Handelsrouten', 'Karawanen bringen Waren in ferne Städte und kehren mit viel Gold zurück, auch offline.'],
+    buyLand: ['Landkauf', 'Kaufe angrenzendes Land sofort mit Gold.'],
+    mercs: ['Söldnerlager', 'Söldner kosten nur Gold und sind schnell da.'],
+    guild: ['Händlergilde', 'Steuern +25 %, bessere Preise und eine Karawane mehr.'],
+    fireball: ['Feuerball', 'Ein Kampfzauber gegen die stärkste Gegnergruppe. Kostet Mana.'],
+    spells: ['Wirtschaftszauber', 'Zauber am Magierturm stärken Felder, Holz, Erz oder die Laune.'],
+    purify: ['Reinigung', 'Eiswand im Kampf. Verfluchtes Land reinigen: Es birgt Schätze, Magiertürme dort +50 %.'],
+    golems: ['Golems', 'Magiertürme formen Golems aus Stein und Mana.'],
+    archmage: ['Erzmagier', 'Magiertürme +50 % und Zauber 30 % billiger.'],
+  } as Record<string, [string, string]>,
+  hints: {
+    ways: 'Spielwege: Baumeister, Feldherr, Händler und Magier. Dein Herrscher neigt zu einem davon. Unter „Reich“ siehst du, was jede Meisterschaft freischaltet.',
+    market: 'Am Markt verkaufst du, was übrig ist, und kaufst, was fehlt. Die Preise schwanken: Verkaufe, wenn sie hoch sind.',
+    magetower: 'Der Magierturm sammelt Mana. Damit wirken Magier Zauber.',
+    levelUp: 'Neue Meisterschaftsstufe! Schau unter „Reich“ bei den Spielwegen, was sie freischaltet.',
+    cursed: 'Verfluchtes Land: Niemand kann es betreten, bis ein Magier (Stufe 3) es reinigt.',
+  },
+  market: {
+    title: 'Markt',
+    sell: 'Verkaufen',
+    buy: 'Kaufen',
+    lot: (n: number) => `Pro Handel ${n} Stück`,
+    price: 'Preis je Stück',
+    sold: (n: number, r: string, g: number) => `${n} ${r} verkauft für ${g} Gold`,
+    bought: (n: number, r: string, g: number) => `${n} ${r} gekauft für ${g} Gold`,
+    trend: { up: 'teuer', down: 'billig', mid: '' } as Record<string, string>,
+    problem: { goods: 'Zu wenig auf Lager.', gold: 'Zu wenig Gold.', full: 'Das Lager ist voll.', market: 'Erst einen Markt bauen.' } as Record<string, string>,
+  },
+  caravan: {
+    title: 'Karawanen',
+    info: (n: number) => `Eine Karawane nimmt bis zu ${n} Stück einer Ware mit und bringt dafür mehr Gold, als der Markt zahlt.`,
+    routes: ['Nachbardorf (1 Std.)', 'Handelsstadt (3 Std.)', 'Ferne Hauptstadt (8 Std.)'],
+    send: 'Losschicken',
+    choose: 'Welche Ware?',
+    gain: (g: number) => `bringt etwa ${g} Gold`,
+    underway: (r: string, t: string) => `${r}: zurück in ${t}`,
+    busy: 'Alle Karawanen sind unterwegs.',
+    back: (g: number) => `Karawanen zurück: +${g} Gold`,
+    locked: 'Karawanen gibt es ab Händler-Stufe 2.',
+    sent: 'Die Karawane ist aufgebrochen',
+  },
+  tribute: {
+    pay: (g: string) => `Tribut zahlen (${g} Gold)`,
+    info: 'Das Lager zieht ab. Es gibt keine Beute und keinen Segen.',
+    done: 'Die Banditen haben den Tribut genommen und sind abgezogen.',
+    boss: 'Der Räuberkönig nimmt keinen Tribut.',
+  },
+  buyLand: {
+    buy: (g: string) => `Mit Gold kaufen (${g})`,
+    done: 'Land gekauft! Es gehört sofort dir.',
+  },
+  cursed: {
+    title: 'Verfluchtes Land',
+    info: 'Ein Fluch liegt über diesem Gebiet. Niemand kann es besiedeln. Ein Magier ab Stufe 3 kann es reinigen; dahinter warten Schätze.',
+    purify: 'Reinigen',
+    done: 'Das Land ist gereinigt und gehört dir! Ein Schatz kam zum Vorschein.',
+    needPerk: 'Reinigen können Magier ab Stufe 3.',
+    far: 'Erst wenn dein Reich bis an dieses Gebiet heranreicht, kannst du es reinigen.',
+  },
+  spells: {
+    title: 'Zauber',
+    names: { rain: 'Regen', growth: 'Wachstum', ember: 'Glut', calm: 'Ruhe' } as Record<string, string>,
+    info: {
+      rain: 'Felder, Mühlen und Fischer +50 % für eine Stunde.',
+      growth: 'Holzfäller und Steinbrüche +50 % für eine Stunde.',
+      ember: 'Minen, Schmelzen und Schmieden +40 % für eine Stunde.',
+      calm: 'Zufriedenheit +15 Punkte für eine Stunde.',
+    } as Record<string, string>,
+    cast: (m: number) => `Wirken (${m} Mana)`,
+    active: (t: string) => `Wirkt noch ${t}`,
+    locked: 'Wirtschaftszauber gibt es ab Magier-Stufe 2.',
+    cast_done: (n: string) => `Zauber gewirkt: ${n}`,
+  },
+};
+
 export const T = {
   title: 'Kronenerbe',
   res: {
     wood: 'Holz', stone: 'Stein', wheat: 'Weizen', fish: 'Fisch', flour: 'Mehl', bread: 'Brot',
-    ore: 'Erz', iron: 'Eisen', weapons: 'Waffen', armor: 'Rüstungen', gold: 'Gold',
+    ore: 'Erz', iron: 'Eisen', weapons: 'Waffen', armor: 'Rüstungen', gold: 'Gold', mana: 'Mana',
   } satisfies Record<Resource, string>,
   food: 'Nahrung',
   storageTitle: 'Lager',
@@ -277,6 +389,15 @@ export const T = {
     scout: 'Kundschafterposten',
     stable: 'Stall',
     workshop: 'Werkstatt',
+    market: 'Markt',
+    magetower: 'Magierturm',
+    tower: 'Wachturm',
+    herohall: 'Heldenhalle',
+    warschool: 'Kriegsschule',
+    mercs: 'Söldnerlager',
+    garden: 'Schwebender Garten',
+    cathedral: 'Dom',
+    observatory: 'Sternwarte',
   } satisfies Record<BuildingType, string>,
   buildingInfo: {
     castle: 'Das Herz deines Reichs. Ausbauen erhöht die Lager und erlaubt höhere Gebäudestufen.',
@@ -299,8 +420,17 @@ export const T = {
     scout: 'Kundschafter zeigen, wer in einem Gegnerlager wartet. Auf Stufe 2 auch, was die Gegner Besonderes können.',
     stable: 'Bildet Reiter aus. Sie brauchen Waffen und Rüstungen.',
     workshop: 'Baut Katapulte. Stark gegen große Gegner und Lager. Laut.',
+    market: 'Hier kaufst und verkaufst du Rohstoffe. Die Preise schwanken. Händler schicken von hier Karawanen los.',
+    magetower: 'Sammelt Mana. Magier wirken damit Zauber, im Kampf und für die Wirtschaft. Am Wasser +10 % je Feld.',
+    tower: 'Seine Schützen schießen in jedem Kampf mit und können nicht fallen. Sorgt für Sicherheit. Baut ab Baumeister 4 Ballisten.',
+    herohall: 'Ein neuer Held, Gerold, schließt sich dir an.',
+    warschool: 'Bildet Elite-Ritter aus: stark, aber teuer. Laut.',
+    mercs: 'Söldner kosten nur Gold und sind schnell da. Laut.',
+    garden: 'Wunderbau in drei Abschnitten: Zufriedenheit und alle Betriebe stärker. Jeder Abschnitt braucht eine größere Burg.',
+    cathedral: 'Wunderbau in drei Abschnitten: Zufriedenheit und Unterhaltung. Vollendet gibt er der Burg ein Leben dazu.',
+    observatory: 'Wunderbau in drei Abschnitten: Forschung schneller und Magiertürme stärker.',
   } satisfies Record<BuildingType, string>,
-  category: { home: 'Wohnen', raw: 'Rohstoffe', craft: 'Verarbeitung', service: 'Versorgung', military: 'Heer' } as Record<string, string>,
+  category: { home: 'Wohnen', raw: 'Rohstoffe', craft: 'Verarbeitung', service: 'Versorgung', military: 'Heer', path: 'Spielwege' } as Record<string, string>,
   problem: {
     occupied: 'Hier steht schon etwas.',
     terrain: 'Auf diesem Boden geht das nicht.',
@@ -321,6 +451,9 @@ export const T = {
   },
   lockCraftsmen: 'Braucht Handwerker (Haus Stufe 3)',
   lockSettlement: (n: string) => `Ab ${n}`,
+  lockCastle: (n: number) => `Ab Burgstufe ${n}`,
+  lockPath: (p: string, l: number) => `Ab ${p} Stufe ${l}`,
+  lockUnique: 'Gibt es nur einmal',
   bonus: {
     title: 'Nachbarn',
     none: 'Kein Bonus von Nachbarn.',
@@ -350,12 +483,15 @@ export const T = {
   },
   research: {
     title: 'Forschung',
-    branches: { economy: 'Wirtschaft', building: 'Bauwesen', military: 'Militär' } as Record<string, string>,
+    branches: { economy: 'Wirtschaft', building: 'Bauwesen', military: 'Militär', trade: 'Handel', magic: 'Magie' } as Record<string, string>,
+    branchLocked: { trade: 'Handel gibt es, sobald ein Markt steht.', magic: 'Magie gibt es, sobald ein Magierturm steht.' } as Record<string, string>,
     names: {
       axes: 'Bessere Äxte', rotation: 'Fruchtwechsel', smokehouse: 'Räucherkammer', millstones: 'Mühlsteine', steward: 'Verwalter',
       granary: 'Vorratshaltung', taxes: 'Steuerwesen', masonry: 'Steinmetzkunst', timber: 'Fachwerkbau', wagons: 'Siedlerwagen',
       mining: 'Bergbau', survey: 'Landvermessung', scribes: 'Schreibstube', scaffold: 'Baugerüste',
       drill: 'Drill', spears: 'Geschmiedete Spitzen', shields: 'Schildbau', camp: 'Feldlager', tactics: 'Taktik', veterans: 'Kriegsschule', steel: 'Stahl',
+      coinage: 'Münzprägung', scales: 'Geeichte Waagen', ledger: 'Kontorbücher', charter: 'Handelsprivileg',
+      runes: 'Runenkunde', focus: 'Konzentration', wards: 'Schutzzeichen', arcana: 'Arkane Lehre',
     } as Record<string, string>,
     info: {
       axes: 'Holzfäller +15 %.', rotation: 'Weizenfelder +15 %.', smokehouse: 'Fischerhütten +15 %.', millstones: 'Mühlen und Bäckereien +20 %.',
@@ -366,6 +502,9 @@ export const T = {
       drill: 'Truppen werden 25 % schneller ausgebildet.', spears: 'Truppen greifen 10 % stärker an.', shields: 'Truppen halten 10 % mehr aus.',
       camp: 'Ausbildungsgebäude fassen 25 % mehr Soldaten.', tactics: 'Fähigkeiten im Kampf sind 20 % schneller wieder bereit.',
       veterans: 'Truppen und Helden sammeln 50 % mehr Erfahrung.', steel: 'Truppen greifen 15 % stärker an.',
+      coinage: 'Steuern +10 %.', scales: 'Bessere Preise am Markt und mehr Gold von Karawanen (+10 %).', ledger: 'Alle Lager +15 %.',
+      charter: 'Bessere Preise am Markt und mehr Gold von Karawanen (+15 %).',
+      runes: 'Magiertürme +20 %.', focus: 'Zauber kosten 20 % weniger Mana.', wards: 'Truppen halten 10 % mehr aus.', arcana: 'Magiertürme +30 %.',
     } as Record<string, string>,
     start: 'Erforschen',
     done: 'Erforscht',
@@ -484,13 +623,20 @@ export const T = {
     hero: 'Ein neuer Held ist da! Helden kämpfen mit, sammeln Erfahrung und tragen Ausrüstung.',
     forge: 'In der Schmiede kannst du jetzt Waffen und Rüstungen deines Heers verbessern und Ausrüstung für Helden schmieden.',
   },
-  units: { spear: 'Speerträger', archer: 'Bogenschützen', sword: 'Schwertkämpfer', rider: 'Reiter', catapult: 'Katapulte' } satisfies Record<UnitType, string>,
+  units: {
+    spear: 'Speerträger', archer: 'Bogenschützen', sword: 'Schwertkämpfer', rider: 'Reiter', catapult: 'Katapulte',
+    ballista: 'Ballisten', knight: 'Elite-Ritter', merc: 'Söldner', golem: 'Golems',
+  } satisfies Record<UnitType, string>,
   unitInfo: {
     spear: 'Stark gegen Reiter. Günstig.',
     archer: 'Schießen über die vordere Reihe hinweg. Stark gegen Fußtruppen.',
     sword: 'Zäh und stark gegen Speerträger.',
     rider: 'Erreichen auch die hintere Reihe. Stark gegen Bogenschützen und Katapulte.',
     catapult: 'Sehr stark gegen große Gegner. Schwach gegen Reiter.',
+    ballista: 'Günstige Belagerungswaffe ohne Eisen. Stark gegen große Gegner.',
+    knight: 'Die stärksten Reiter. Erreichen die hintere Reihe.',
+    merc: 'Kosten nur Gold und sind schnell angeworben.',
+    golem: 'Aus Stein und Mana. Halten sehr viel aus.',
   } satisfies Record<UnitType, string>,
   enemies: { thug: 'Raufbold', bowman: 'Banditenschütze', raider: 'Plünderreiter', captain: 'Bandenhauptmann', king: 'Räuberkönig Grimmbart' } satisfies Record<EnemyType, string>,
   enemyInfo: {
@@ -511,6 +657,7 @@ export const T = {
     konrad: { name: 'Konrad', cls: 'Ritter', passive: 'Speerträger und Schwertkämpfer +10 % Angriff.' },
     mira: { name: 'Mira', cls: 'Jägerin', passive: 'Bogenschützen +15 % Angriff.' },
     alma: { name: 'Alma', cls: 'Hauptfrau zu Pferd', passive: 'Reiter und Katapulte +15 % Angriff.' },
+    gerold: { name: 'Gerold', cls: 'Feldherr', passive: 'Elite-Ritter, Schwertkämpfer und Söldner +15 % Angriff.' },
   } satisfies Record<HeroId, { name: string; cls: string; passive: string }>,
   slots: { weapon: 'Waffe', armor: 'Rüstung', charm: 'Talisman' } satisfies Record<ItemSlot, string>,
   rarity: ['gewöhnlich', 'selten', 'episch'],
@@ -577,13 +724,21 @@ export const T = {
   battle: {
     title: 'Kampf gegen Banditen',
     instant: 'Sofort',
-    abilities: { shieldwall: 'Schildwall', volley: 'Pfeilhagel', charge: 'Sturmangriff', rally: 'Ansporn' } as Record<string, string>,
+    abilities: {
+      shieldwall: 'Schildwall', volley: 'Pfeilhagel', charge: 'Sturmangriff', rally: 'Ansporn', cleave: 'Spaltschlag', fireball: 'Feuerball', icewall: 'Eiswand',
+    } as Record<string, string>,
     abilityInfo: {
       shieldwall: 'Deine Truppen nehmen kurz weniger Schaden.',
       volley: 'Ein Pfeilregen trifft alle Gegner.',
       charge: 'Deine Nahkämpfer schlagen kurz härter zu.',
       rally: 'Alle deine Truppen greifen kurz stärker an.',
+      cleave: 'Gerold trifft die ganze vordere Reihe der Gegner.',
+      fireball: 'Trifft die stärkste Gegnergruppe hart. Kostet Mana.',
+      icewall: 'Die Gegner schlagen kurz nur halb so hart zu. Kostet Mana.',
     } as Record<string, string>,
+    tower: 'Wachtürme',
+    conquered: 'Das Gebiet des Lagers gehört jetzt zu deinem Reich!',
+    manaUsed: (n: number) => `Für Zauber verbraucht: ${n} Mana`,
     won: 'Sieg!',
     lost: 'Niederlage',
     loot: 'Beute',
@@ -613,6 +768,7 @@ export const T = {
   },
   ok: 'Alles klar',
   dyn: DYN,
+  ways: WAYS,
   install: 'Tipp: Im Browser-Menü „Zum Startbildschirm hinzufügen“ wählen, dann startet Kronenerbe wie eine App.',
 };
 

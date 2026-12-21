@@ -366,3 +366,23 @@ Was die Vorgabe offenlässt, entscheide ich hier, jeweils mit einem Satz Begrün
 - **Landschaft vorerst immer „Wiese und Wald“:** Weitere Landschaften kommen mit Etappe 6; die Karte ist trotzdem bei jeder Dynastie neu.
 - **Ruhm vom Gesandten sofort:** Das Ereignis „Gesandter“ schreibt Ruhm direkt gut, nicht erst am Ende, damit er nicht verloren geht.
 - **Kampf läuft in Echtzeit mit Restzeit:** Kurze Bilder (60 pro Sekunde) werden gesammelt, bis ein Kampfschritt voll ist; vorher blieb der Kampf auf manchen Geräten stehen.
+
+### Etappe 5
+
+- **Meisterschaft in Punkten:** Jeder Weg hat Stufe 0–5 bei 100, 300, 700, 1400 und 2500 Punkten; der Weg der Neigung startet auf Stufe 1 und sammelt 50 % schneller, damit der Erbe den Run spürbar prägt.
+- **Punkte kommen vom Tun:** Baumeister durch Bauen, Ausbauen, Siedler und Wirtschaftsforschung; Feldherr durch Kämpfe, Ausbildung und Militärgebäude; Händler durch Handel, Karawanen und Tribut; Magier durch Mana und Zauber. So entsteht der Schwerpunkt von selbst aus der Spielweise.
+- **Freischaltungen je Stufe:** Baumeister – Siedlerzüge, Wachtürme, Wunderbauten, Ballisten, Meisterwerk. Feldherr – Eroberung, Heldenhalle mit Gerold, Kriegsschule mit Rittern, Kriegsbeute, Ruhm der Waffen. Händler – Tribut, Karawanen, Landkauf, Söldner, Gilde. Magier – Feuerball, Wirtschaftszauber, Reinigen und Eiswand, Golems, Erzmagier.
+- **Weg-Gebäude erst nach Freischaltung im Baumenü:** Was man noch nicht bauen kann, steht dort nicht, damit das Menü nicht überläuft; der Spielwege-Teil im Reich-Fenster zeigt alles Kommende.
+- **Vier Wege, vier Arten zu wachsen und sich zu wehren:** Baumeister baut Land billiger und Türme, die in jedem Kampf mitschießen und nicht fallen; Feldherr erobert das Gebiet eines besiegten Lagers; Händler zahlt Tribut statt zu kämpfen und kauft Land mit Gold; Magier reinigt verfluchtes Land (mit Schatz) und hat Kampfzauber.
+- **Verfluchtes Land:** Vier Gebiete je Karte, nie direkt am Start; niemand kann sie besiedeln oder erobern, nur Magier ab Stufe 3 reinigen. Magiertürme darauf sammeln 50 % mehr Mana.
+- **Markt mit schwankenden Preisen:** Preise pendeln langsam (Zeiträume von 2–5 Stunden) um ±25 %; Kaufen kostet 20 % mehr als Verkaufen, die Händler-Forschung verkleinert den Abstand. Wer viel auf einmal verkauft, drückt den Preis, der sich in etwa einer Stunde erholt. Gehandelt wird je 5 % des Lagers.
+- **Karawanen laufen auch offline:** Drei Routen (1 Std. ×1,3, 3 Std. ×1,6, 8 Std. ×2,1 des Marktwerts), eine Karawane je Markt, ab Händler 5 eine mehr; das Gold kommt auch an, wenn man nicht da ist.
+- **Wunderbauten mit drei Abschnitten:** Garten, Kathedrale und Sternwarte; jeder Abschnitt braucht eine höhere Burg (Abschnitt = Burgstufe − 2), damit die Kosten immer ins Lager passen. Die fertige Kathedrale gibt der Burg ein Leben zurück.
+- **Mana als eigener Rohstoff:** Nur der Magierturm sammelt es; in der oberen Leiste ersetzt Mana das Lager-Feld, sobald ein Magierturm steht (Tippen öffnet trotzdem das Lager).
+- **Kampfzauber kosten Mana aus dem Lager:** Feuerball trifft die stärkste Gruppe, Eiswand halbiert kurz den Schaden der Gegner; verbraucht wird erst am Ende des Kampfes, damit „Sofort“ und Zuschauen gleich abrechnen.
+- **Neue Forschungszweige an Gebäude gebunden:** Handel erst mit Markt, Magie erst mit Magierturm.
+- **Vermächtnis der Zünfte:** Vier neue Vermächtnisse heben einen Weg zum Start um eine Stufe; sie werden erst angeboten, wenn eine frühere Dynastie diesen Weg gemeistert hat (Stufe 3, für die zweite Stufe 5).
+- **Ruhm für Wege:** 4 Ruhm je Meisterschaftsstufe aller Wege und 10 je Wunder-Abschnitt; die Chronik merkt sich die Stufen.
+- **Gerold als vierter Held:** Er kommt mit der Heldenhalle und kann mit dem Spaltschlag die ganze vordere Reihe treffen.
+- **Ruhm steigt durch die Wege:** Mit Meisterschaft und Wundern bringt Abdanken nach einem Tag etwa 70 Ruhm, nach zwei Tagen etwa 100; das reicht weiter für 1–2 Vermächtnis-Boni.
+- **Vier Runs im Zeitraffer:** `npm run zeitraffer -- wege` spielt je einen Run mit Schwerpunkt; der eigene Weg steht am 1. Tag auf Stufe 2–3 und nach 2–3 Tagen auf Stufe 5, die anderen Wege bleiben bei 0–3. Der Händler wächst über Landkauf am weitesten, der Magier hortet Mana, der Baumeister hat alle Wunder, der Feldherr die meisten Kämpfe.

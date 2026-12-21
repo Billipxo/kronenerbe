@@ -1,13 +1,39 @@
 /**
  * Alle dauerhaften und zeitweisen Wirkungen an einer Stelle: Forschung, Eigenschaften des Herrschers,
- * Segen, Vermächtnis und Ereignisse.
+ * Segen, Vermächtnis, Ereignisse, Meisterschaft und Wunderbauten.
  */
 import { blessingById, legacyEffects, traitById } from './dynastyData';
+import { pathEffects } from './paths';
 import { researchById } from './research';
 import type { Effect } from './research';
 import type { GameState } from './types';
 
+/**
+ * Zwischenspeicher: allEffects wird sehr oft je Takt gefragt (für jedes Gebäude). Der Schlüssel enthält alles,
+ * was die Wirkungen ändern kann; ändert sich etwas davon, wird neu gesammelt.
+ */
+const cache = new WeakMap<GameState, { key: string; list: Effect[] }>();
+
+function effectKey(s: GameState): string {
+  const m = s.mastery;
+  let legacy = 0;
+  for (const v of Object.values(s.meta?.legacy ?? {})) legacy = legacy * 7 + v;
+  return [
+    s.simTime, s.research.done.length, s.blessings?.length, s.buffs?.length, s.heir?.traits.join(), s.buildings.length, s.stats.upgrades,
+    m ? `${m.builder},${m.general},${m.merchant},${m.mage}` : '', legacy, s.meta?.dynasty,
+  ].join('|');
+}
+
 export function allEffects(s: GameState): Effect[] {
+  const key = effectKey(s);
+  const c = cache.get(s);
+  if (c && c.key === key) return c.list;
+  const list = collectEffects(s);
+  cache.set(s, { key, list });
+  return list;
+}
+
+function collectEffects(s: GameState): Effect[] {
   const out: Effect[] = [];
   for (const id of s.research.done) {
     const e = researchById(id)?.effect;
@@ -20,6 +46,7 @@ export function allEffects(s: GameState): Effect[] {
   for (const id of s.blessings ?? []) out.push(...(blessingById(id)?.effects ?? []));
   if (s.meta) out.push(...legacyEffects(s.meta.legacy));
   for (const b of s.buffs ?? []) if (b.until > s.simTime) out.push(b.effect);
+  out.push(...pathEffects(s));
   return out;
 }
 

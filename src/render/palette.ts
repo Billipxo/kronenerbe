@@ -27,6 +27,8 @@ export const PAL = {
   pink: '#e46a9b', violet: '#9b6ad0',
   // Banner
   b0: '#27406e', b1: '#3a63a8', b2: '#5d8fd6',
+  // Magie (mit „violet“ als Mittelton)
+  v0: '#56367f', v2: '#cba4f2',
 } as const;
 
 export type Col = keyof typeof PAL;

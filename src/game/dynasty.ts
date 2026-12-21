@@ -7,11 +7,12 @@ import { allEffects, factor } from './effects';
 import { giveHeroXp, HERO_MAX_LEVEL, heroXpNeed } from './military';
 import { hash, mulberry32 } from './rng';
 import { cap, castleLevel, citizens, newGame } from './sim';
+import { MASTERY_AT, MAX_MASTERY, hasPerk, masteryLevel, wonderStages } from './paths';
 import { PATHS } from './types';
-import type { ChronicleEntry, DynastyEnd, EndReason, FamePart, GameState, Heir, Meta, Resource } from './types';
+import type { ChronicleEntry, DynastyEnd, EndReason, FamePart, GameState, Heir, Meta, Path, Resource } from './types';
 
 export function newMeta(): Meta {
-  return { dynasty: 1, fame: 0, fameTotal: 0, legacy: {}, chronicle: [], bestiary: {} };
+  return { dynasty: 1, fame: 0, fameTotal: 0, legacy: {}, chronicle: [], bestiary: {}, mastered: { builder: 0, general: 0, merchant: 0, mage: 0 } };
 }
 
 export const legacyLevel = (m: Meta, id: string) => m.legacy[id] ?? 0;
@@ -72,6 +73,11 @@ export function chooseHeir(s: GameState, index: number): boolean {
   if (heroes) for (const h of s.heroes) h.level = Math.min(HERO_MAX_LEVEL, h.level + heroes);
   s.lives = maxLives(s);
   s.rerolls = legacyLevel(m, 'oracle');
+  // Neigung: Dieser Weg startet auf Stufe 1. Das Vermächtnis der Zünfte hebt Wege um weitere Stufen.
+  const start: Record<string, number> = { builder: 0, general: 0, merchant: 0, mage: 0 };
+  start[s.heir.leaning] = 1;
+  for (const d of LEGACY) if (d.path) start[d.path] += legacyLevel(m, d.id);
+  for (const p of PATHS) s.mastery[p] = Math.max(s.mastery[p], MASTERY_AT[Math.min(MAX_MASTERY, start[p])]);
   return true;
 }
 
@@ -89,7 +95,8 @@ export function rollBlessings(s: GameState, seed: number): string[] {
   const luck = factor(s, 'bless');
   const w = [RARITY_WEIGHTS[0], RARITY_WEIGHTS[1] * luck, RARITY_WEIGHTS[2] * luck];
   const out: string[] = [];
-  for (let tries = 0; out.length < 3 && tries < 60; tries++) {
+  const n = hasPerk(s, 'general', 4) ? 4 : 3;
+  for (let tries = 0; out.length < n && tries < 60; tries++) {
     let r = rnd() * (w[0] + w[1] + w[2]);
     const rarity = r < w[0] ? 0 : (r -= w[0]) < w[1] ? 1 : 2;
     const pool = BLESSINGS.filter((d) => d.rarity === rarity && blessingAvailable(s, d) && !out.includes(d.id));
@@ -143,6 +150,8 @@ export function fameParts(s: GameState, victory = false): FamePart[] {
     { key: 'citizens', value: Math.floor(citizens(s) / 20) },
     { key: 'battles', value: s.stats.battlesWon },
     { key: 'research', value: s.research.done.length },
+    { key: 'mastery', value: 4 * PATHS.reduce((a, p) => a + masteryLevel(s, p), 0) },
+    { key: 'wonders', value: 10 * wonderStages(s) },
   ];
   if (victory) parts.push({ key: 'boss', value: FAME_BOSS });
   return parts.filter((p) => p.value > 0);
@@ -164,6 +173,7 @@ export function endDynasty(s: GameState, reason: EndReason, now = Date.now()): D
       no: m.dynasty, heir: s.heir, seed: s.seed, landscape: 'meadow', startedAt: s.createdAt, endedAt: now,
       playSeconds: Math.round(s.simTime), reason, fame: total, settlement: s.settlement, castle: castleLevel(s),
       citizens: citizens(s), battlesWon: s.stats.battlesWon, blessings: [...s.blessings],
+      mastery: Object.fromEntries(PATHS.map((p) => [p, masteryLevel(s, p)])) as Record<Path, number>,
     };
     m.chronicle.push(entry);
   }
@@ -195,12 +205,18 @@ export function legacyCost(m: Meta, id: string): number | null {
   return d.costs[legacyLevel(m, id)] ?? null;
 }
 
-export function legacyProblem(m: Meta, id: string): 'max' | 'requires' | 'fame' | null {
+/** Wegabhängige Boni: Stufe 1 braucht Meisterschaft 3 in einer früheren Dynastie, Stufe 2 Meisterschaft 5. */
+export function legacyMasteryNeed(m: Meta, id: string): number {
+  return legacyLevel(m, id) >= 1 ? 5 : 3;
+}
+
+export function legacyProblem(m: Meta, id: string): 'max' | 'requires' | 'mastery' | 'fame' | null {
   const d = legacyById(id);
   if (!d) return 'max';
   const c = legacyCost(m, id);
   if (c === null) return 'max';
   if (d.requires && !legacyLevel(m, d.requires)) return 'requires';
+  if (d.path && (m.mastered?.[d.path] ?? 0) < legacyMasteryNeed(m, id)) return 'mastery';
   if (m.fame < c) return 'fame';
   return null;
 }

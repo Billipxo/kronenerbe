@@ -7,15 +7,17 @@ import { blockOf, generateWorld, isOwned, landBuyable, landCostBase, landTimeBas
 import { CASTLE_POS, NEIGHBORS4, WELL_POS } from './map';
 import { checkQuests, initialQuests } from './quests';
 import { brake, defaultFormation, FIRST_CAMP_AT, newArmy, newHero, trainTroops, unlockHeroes, updateThreat } from './military';
-import { RESEARCH, RESEARCH_CASTLE_LEVEL, researchById } from './research';
+import { BRANCH_PATH, RESEARCH, RESEARCH_CASTLE_LEVEL, researchById } from './research';
+import type { Branch } from './research';
+import { decayMarket, gainMastery, hasMarket, masteryLevel, pickCursed, updateCaravans } from './paths';
 import type { Effect } from './research';
 import { allEffects, factor } from './effects';
 import { emptyResources, NEEDS, RESOURCES } from './types';
-import type { Building, BuildingType, CitizenClass, Cost, GameState, Meta, Need, Resource, ResourceMap, Tile } from './types';
-import { makeHeirs, newMeta } from './dynasty';
+import type { Building, BuildingType, CitizenClass, Cost, GameState, Meta, Need, Path, Resource, ResourceMap, Tile } from './types';
+import { makeHeirs, maxLives, newMeta } from './dynasty';
 import { FIRST_EVENT_AT, updateEvents } from './events';
 
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 /** Fester Takt der Simulation im laufenden Spiel (Sekunden). */
 export const TICK = 0.25;
 /** Berater handeln alle so viele Sekunden. */
@@ -49,6 +51,18 @@ export function newGame(seed: number, now: number, meta: Meta = newMeta()): Game
     advisors: { builder: { on: false, priority: ['house', 'farm', 'woodcutter', 'mill', 'bakery', 'fisher', 'quarry'] }, scribe: { on: false }, timer: 0 },
     ...militaryStart(),
     ...dynastyStart(meta, seed),
+    ...pathStart(seed, startBlocks()),
+  };
+}
+
+/** Startwerte der Spielwege (auch für die Migration). */
+export function pathStart(seed: number, owned: number[]) {
+  return {
+    mastery: { builder: 0, general: 0, merchant: 0, mage: 0 },
+    caravans: [],
+    cursed: pickCursed(seed, owned),
+    purified: [],
+    market: {},
   };
 }
 
@@ -265,8 +279,12 @@ export function outputRate(s: GameState, b: Building, res: Resource, offline = f
   if (b.type !== 'castle') r *= happyFactor(s);
   // Wartende Gegnerlager bremsen die Arbeit, aber nie in der Offline-Nachrechnung.
   if (!offline && b.type !== 'castle') r *= 1 - brake(s);
+  // Gereinigtes Land ist voller Magie
+  if (b.type === 'magetower' && s.purified?.includes(blockOf(b.x, b.y))) r *= PURIFIED_BONUS;
   return r;
 }
+
+export const PURIFIED_BONUS = 1.5;
 
 export function inputRate(s: GameState, b: Building, res: Resource, offline = false): number {
   const d = BUILDINGS[b.type];
@@ -356,14 +374,30 @@ export function give(s: GameState, c: Cost) {
   for (const k of RESOURCES) s.resources[k] += c[k] ?? 0;
 }
 
-export type LockReason = { craftsmen: number } | { settlement: number } | null;
+export type LockReason =
+  | { craftsmen: number } | { settlement: number } | { castle: number } | { path: Path; level: number } | { unique: true } | null;
 
 export function lockedBy(s: GameState, type: BuildingType): LockReason {
-  const u = BUILDINGS[type].unlock;
+  const d = BUILDINGS[type];
+  if (d.unique && s.buildings.some((b) => b.type === type)) return { unique: true };
+  const u = d.unlock;
   if (!u) return null;
+  if (u.path && masteryLevel(s, u.path) < (u.level ?? 1)) return { path: u.path, level: u.level ?? 1 };
+  if (u.castle && castleLevel(s) < u.castle) return { castle: u.castle };
   if (u.settlement && s.settlement < u.settlement) return { settlement: u.settlement };
   if (u.craftsmen && citizensByClass(s).craftsman < u.craftsmen) return { craftsmen: u.craftsmen };
   return null;
+}
+
+/** Wie viel Meisterschaft Bauen und Ausbauen bringen (Baumeister: Wohnen, Versorgung, Türme, Wunder). */
+function buildMastery(s: GameState, type: BuildingType, level: number) {
+  const d = BUILDINGS[type];
+  if (d.wonder) gainMastery(s, 'builder', 60 * level);
+  else if (type === 'house' || d.category === 'service' || type === 'tower') gainMastery(s, 'builder', 1 + level);
+  else if (type === 'market') gainMastery(s, 'merchant', 10 * level);
+  else if (type === 'magetower') gainMastery(s, 'mage', 10 * level);
+  else if (d.category === 'military' || type === 'warschool' || type === 'herohall') gainMastery(s, 'general', 4 * level);
+  else gainMastery(s, 'builder', level / 2);
 }
 
 export type PlaceProblem = 'occupied' | 'terrain' | 'neighbor' | 'outside' | 'locked' | 'unowned' | null;
@@ -393,12 +427,16 @@ export function build(s: GameState, type: BuildingType, x: number, y: number): A
   const b: Building = { id: s.nextId++, type, x, y, level: 1 };
   s.buildings.push(b);
   s.stats.built++;
+  buildMastery(s, type, 1);
   return { ok: true, building: b };
 }
 
 /** Höchste erlaubte Stufe: normale Gebäude höchstens so hoch wie die Burg. */
 export function levelLimit(s: GameState, b: Building): number {
-  const max = BUILDINGS[b.type].maxLevel;
+  const d = BUILDINGS[b.type];
+  const max = d.maxLevel;
+  // Wunderbauten: jede Stufe braucht eine größere Burg (Stufe 1 ab Burg 3)
+  if (d.wonder) return Math.min(max, castleLevel(s) - 2);
   return b.type === 'castle' ? max : Math.min(max, castleLevel(s));
 }
 
@@ -418,6 +456,9 @@ export function upgrade(s: GameState, id: number): ActionResult {
   pay(s, upgradeCost(b, s));
   b.level++;
   s.stats.upgrades++;
+  buildMastery(s, b.type, b.level);
+  // Der vollendete Dom gibt der Burg ein Leben zurück
+  if (b.type === 'cathedral' && b.level === BUILDINGS.cathedral.maxLevel) s.lives = Math.min(maxLives(s), s.lives + 1);
   return { ok: true, building: b };
 }
 
@@ -427,10 +468,18 @@ export function researchAvailable(s: GameState): boolean {
   return castleLevel(s) >= RESEARCH_CASTLE_LEVEL;
 }
 
+/** Handel braucht einen Markt, Magie einen Magierturm. */
+export function branchOpen(s: GameState, br: Branch): boolean {
+  if (br === 'trade') return hasMarket(s);
+  if (br === 'magic') return s.buildings.some((b) => b.type === 'magetower');
+  return true;
+}
+
 export function researchProblem(s: GameState, id: string): string | null {
   const r = researchById(id);
   if (!r) return 'missing';
   if (!researchAvailable(s)) return 'castle';
+  if (!branchOpen(s, r.branch)) return 'branch';
   if (s.research.done.includes(id)) return 'done';
   if (s.research.current) return 'busy';
   if (r.requires && !s.research.done.includes(r.requires)) return 'requires';
@@ -465,6 +514,7 @@ export function landProblem(s: GameState, block: number): string | null {
   if (r) return r;
   if (s.expedition) return 'busy';
   if (s.camps.some((c) => c.block === block)) return 'camp';
+  if (s.cursed.includes(block)) return 'cursed';
   if (!canAfford(s, landCost(s))) return 'money';
   return null;
 }
@@ -533,6 +583,8 @@ export interface StepEvents {
   hero?: string;
   boss?: number;
   event?: string;
+  /** Gold aus heimgekehrten Karawanen. */
+  caravanGold?: number;
 }
 
 /**
@@ -590,7 +642,16 @@ export function step(s: GameState, dt: number, offline = false, ev: StepEvents =
     const g = s.resources[r] - before[r];
     if (g > 0) s.stats.produced[r] += g;
   }
+  // Mana herstellen lehrt etwas Magie
+  const manaMade = s.resources.mana - before.mana;
+  if (manaMade > 0) gainMastery(s, 'mage', manaMade / 15);
   s.simTime += dt;
+  // Markt und Karawanen (auch offline)
+  decayMarket(s, dt);
+  if (s.caravans.length) {
+    const g = updateCaravans(s, limit);
+    if (g) ev.caravanGold = (ev.caravanGold ?? 0) + g;
+  }
 
   // Forschung
   const cur = s.research.current;
@@ -598,12 +659,14 @@ export function step(s: GameState, dt: number, offline = false, ev: StepEvents =
     s.research.done.push(cur.id);
     s.research.current = null;
     ev.research = cur.id;
+    gainMastery(s, BRANCH_PATH[researchById(cur.id).branch], 20);
   }
   // Siedler
   const ex = s.expedition;
   if (ex && s.simTime >= ex.endsAt) {
     if (!s.owned.includes(ex.block)) s.owned.push(ex.block);
     s.stats.landBought++;
+    gainMastery(s, 'builder', 10);
     s.expedition = null;
     ev.land = ex.block;
   }

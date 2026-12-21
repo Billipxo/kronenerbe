@@ -6,6 +6,7 @@
  *   npm run zeitraffer -- aktiv   → eine Stunde aktiv gegen eine Stunde offline
  *   npm run zeitraffer -- dynastie       → Ruhm beim Abdanken je Tag, Endboss, Einkauf im Vermächtnis
  *   npm run zeitraffer -- vermaechtnis   → Vorsprung der nächsten Dynastie, über 6 Karten gemittelt
+ *   npm run zeitraffer -- wege           → vier Runs, je einer mit Schwerpunkt auf einem Spielweg
  */
 import { writeFileSync } from 'node:fs';
 import { exportCode } from '../src/save/backup';
@@ -26,7 +27,14 @@ import { autoAbilities, battleTick, createBattle, finishBattle } from '../src/ga
 import { abdicate, buyLegacy, chooseBlessing, chooseHeir, fameParts, fameSum, legacyCost, legacyProblem, LEGACY, newMeta, nextDynasty } from '../src/game/dynasty';
 import { blessingById } from '../src/game/dynastyData';
 import { optionProblem, resolveEvent, eventById } from '../src/game/events';
-import type { Meta } from '../src/game/types';
+import type { Meta, Path } from '../src/game/types';
+import { PATHS } from '../src/game/types';
+import { BRANCH_PATH } from '../src/game/research';
+import {
+  buyLand, buyLandProblem, purifyCost, castSpell, caravanProblem, masteryLevel, maxCaravans, purify, purifyProblem, sendCaravan, spellProblem, SPELLS,
+  trade, tradeLot, tradeProblem, TRADE_GOODS, tributeCost, tributeProblem, payTribute, wonderStages,
+} from '../src/game/paths';
+import type { SpellId } from '../src/game/paths';
 
 const seed = Number(process.env.SEED ?? 12345);
 const H = 3600;
@@ -81,8 +89,9 @@ function tryBuild(s: GameState, t: BuildingType) {
 }
 
 /** Neues Spiel mit dem ersten Erben (für Vergleichbarkeit immer Platz 0). */
-function start(seedNo: number, meta?: Meta): GameState {
+function start(seedNo: number, meta?: Meta, lean?: Path): GameState {
   const s = newGame(seedNo, 0, meta ?? newMeta());
+  if (lean) s.heirChoices[0].leaning = lean;
   chooseHeir(s, 0);
   return s;
 }
@@ -105,6 +114,53 @@ function botDynasty(s: GameState): boolean {
   return false;
 }
 
+/** Schwerpunkt des Bots (Modus „wege“): Er nutzt bevorzugt die Mittel dieses Weges. */
+let focus: Path | null = null;
+const pathStats = { trades: 0, caravans: 0, spells: 0, purified: 0, tributes: 0, bought: 0 };
+
+function botPath(s: GameState): boolean {
+  if (!focus) return false;
+  const has = (t: BuildingType) => s.buildings.some((b) => b.type === t);
+  const castle = castleLevel(s);
+  const limit = cap(s);
+  // Gebäude des Weges, sobald sie freigeschaltet sind
+  const want: Record<Path, BuildingType[]> = {
+    builder: ['tower', 'garden', 'cathedral', 'observatory'],
+    general: ['herohall', 'warschool', 'stable'],
+    merchant: ['market', 'mercs'],
+    mage: ['magetower', 'observatory'],
+  };
+  for (const t of want[focus]) if (!has(t) && !lockedBy(s, t) && reserveOk(s, buildCost(s, t)) && tryBuild(s, t)) return true;
+  // Wunder weiter ausbauen (Baumeister)
+  if (focus === 'builder') {
+    for (const b of s.buildings) if (BUILDINGS[b.type].wonder && !upgradeProblem(s, b) && reserveOk(s, upgradeCost(b, s))) return upgrade(s, b.id).ok;
+    if (castle >= 3 && s.buildings.filter((b) => b.type === 'tower').length < castle - 1 && reserveOk(s, buildCost(s, 'tower')) && tryBuild(s, 'tower')) return true;
+  }
+  if (focus === 'merchant') {
+    // Was fast voll ist, wird verkauft; Karawanen fahren, wann immer Platz ist
+    const lot = tradeLot(s, limit);
+    for (const r of TRADE_GOODS) if (r !== 'mana' && s.resources[r] > limit * 0.85 && !tradeProblem(s, r, true, lot, limit)) { pathStats.trades++; return trade(s, r, true, limit) > 0; }
+    if (s.caravans.length < maxCaravans(s)) {
+      const r = [...TRADE_GOODS].filter((k) => k !== 'mana').sort((a, b) => s.resources[b] / limit - s.resources[a] / limit)[0];
+      if (!caravanProblem(s, r, limit) && s.resources[r] > limit * 0.4 && sendCaravan(s, 1, r, limit)) { pathStats.caravans++; return true; }
+    }
+    for (const b of frontierBlocks(s)) if (!buyLandProblem(s, b) && s.resources.gold > limit * 0.6 && buyLand(s, b)) { pathStats.bought++; return true; }
+  }
+  if (focus === 'mage') {
+    for (const id of Object.keys(SPELLS) as SpellId[]) if (!spellProblem(s, id) && !s.buffs.some((b) => b.src === `spell:${id}` && b.until > s.simTime) && castSpell(s, id)) { pathStats.spells++; return true; }
+    for (const b of s.cursed) if (!purifyProblem(s, b) && canAfford(s, purifyCost(s)) && purify(s, b)) { pathStats.purified++; return true; }
+    const towers = s.buildings.filter((b) => b.type === 'magetower').length;
+    if (towers && towers < castle - 1 && reserveOk(s, buildCost(s, 'magetower')) && tryBuild(s, 'magetower')) return true;
+  }
+  if (focus === 'general') {
+    for (const t of ['barracks', 'range', 'stable', 'warschool'] as BuildingType[]) {
+      const b = s.buildings.find((x) => x.type === t);
+      if (b && !upgradeProblem(s, b) && reserveOk(s, upgradeCost(b, s))) return upgrade(s, b.id).ok;
+    }
+  }
+  return false;
+}
+
 /** Ein vernünftiger, entspannter Spieler. Gibt true zurück, wenn er etwas getan hat. */
 function botAct(s: GameState): boolean {
   if (s.ended) return false;
@@ -117,6 +173,7 @@ function botAct(s: GameState): boolean {
     if ('quest' in sl && questDone(s, sl.quest) && claimQuest(s, i)) return true;
   }
   if ((s.camps.length || s.buildings.length >= 8) && !s.buildings.some((b) => b.type === 'barracks') && tryBuild(s, 'barracks')) return true;
+  if (botPath(s)) return true;
   const castle = s.buildings.find((b) => b.type === 'castle')!;
   if (!upgradeProblem(s, castle) && s.buildings.length >= 4 + castle.level * 3) return upgrade(s, castle.id).ok;
   // Burg-Ausbau passt nicht ins Lager → Lagerhaus
@@ -125,7 +182,10 @@ function botAct(s: GameState): boolean {
   // Militär: Kaserne früh, dann Schießstand und Späher
   for (const t of ['range', 'scout'] as BuildingType[])
     if (s.buildings.length >= 6 && !s.buildings.some((b) => b.type === t) && !lockedBy(s, t) && reserveOk(s, buildCost(s, t)) && tryBuild(s, t)) return true;
-  if (!s.research.current) for (const r of RESEARCH) if (!researchProblem(s, r.id)) return startResearch(s, r.id).ok;
+  if (!s.research.current) {
+    const order = focus ? [...RESEARCH].sort((a, b) => Number(BRANCH_PATH[b.branch] === focus) - Number(BRANCH_PATH[a.branch] === focus)) : RESEARCH;
+    for (const r of order) if (!researchProblem(s, r.id)) return startResearch(s, r.id).ok;
+  }
   // Bedürfnisse: Versorgungsgebäude dort, wo Häuser unversorgt sind
   for (const n of activeNeeds(s)) {
     const t = SERVICE[n];
@@ -194,7 +254,10 @@ function botFight(s: GameState, active: boolean) {
   if (s.ended) return;
   for (const c of s.camps) if (!seenCamps.has(c.id)) { seenCamps.add(c.id); campTimes.push(tAt); }
   const camp = [...s.camps].sort((a, b) => campPower(a) - campPower(b))[0];
-  if (!camp || armyPower(s) < PREPARED_RATIO * campPower(camp)) return;
+  if (!camp) return;
+  if (focus === 'merchant' && !tributeProblem(s, camp.id) && s.resources.gold > tributeCost(s, camp.id) * 1.5) { payTribute(s, camp.id); pathStats.tributes++; return; }
+  const need = focus === 'general' ? 0.85 : 1;
+  if (armyPower(s) < PREPARED_RATIO * need * campPower(camp)) return;
   const ratio = armyPower(s) / campPower(camp);
   const b = createBattle(s, camp);
   while (!b.result) { if (active) autoAbilities(b); battleTick(b); }
@@ -298,6 +361,41 @@ if (mode === 'aktiv') {
   const avg = ratios.reduce((x, y) => x + y, 0) / ratios.length;
   console.log(`Im Schnitt ${((avg - 1) * 100).toFixed(0)} % mehr produziert am 1. Tag mit ${buy.join(' + ')}`);
   checks.push(['2. Dynastie startet etwa 10–20 % stärker', avg >= 1.08 && avg <= 1.3]);
+} else if (mode === 'wege') {
+  const days = Number(process.env.TAGE ?? 3);
+  const rows: string[] = [];
+  const results: Record<string, Record<Path, number>> = {};
+  const day1: Partial<Record<Path, number>> = {};
+  for (const p of PATHS.filter((q) => !process.env.WEG || process.env.WEG === q)) {
+    tAt = 0; fights.length = 0; campTimes.length = 0; seenCamps = new Set();
+    for (const k of Object.keys(pathStats) as (keyof typeof pathStats)[]) pathStats[k] = 0;
+    for (const k of Object.keys(milestones)) delete milestones[k];
+    focus = p;
+    const s = start(seed, undefined, p);
+    playActive(s, 30 * 60);
+    const lv: string[] = [];
+    for (let d = 1; d <= days; d++) {
+      typicalDay(s, 1);
+      if (d === 1) day1[p] = masteryLevel(s, p);
+      lv.push(`T${d}: ${PATHS.map((q) => masteryLevel(s, q)).join('/')} (${PATHS.map((q) => Math.round(s.mastery[q])).join('/')})`);
+    }
+    results[p] = Object.fromEntries(PATHS.map((q) => [q, masteryLevel(s, q)])) as Record<Path, number>;
+    const typesOf = (ts: BuildingType[]) => ts.map((t) => s.buildings.filter((b) => b.type === t).length).join('/');
+    console.log(`\n== ${p} ==  Stufen (Bau/Gen/Händ/Mag) ${lv.join('  ')}`);
+    line(`Tag ${days}`, s);
+    console.log(`  Kämpfe ${s.stats.battlesWon}:${s.stats.battlesLost}  Land ${s.owned.length}  Wunder ${wonderStages(s)}  Türme ${typesOf(['tower'])}  Markt/Söldner ${typesOf(['market', 'mercs'])}  Magiert. ${typesOf(['magetower'])}  Heldenh./Kriegssch. ${typesOf(['herohall', 'warschool'])}`);
+    console.log(`  Handel ${pathStats.trades}  Karawanen ${pathStats.caravans}  Tribute ${pathStats.tributes}  Land gekauft ${pathStats.bought}  Zauber ${pathStats.spells}  gereinigt ${pathStats.purified}  Mana ${Math.floor(s.resources.mana)}`);
+    console.log(`  Meilensteine: ${Object.entries(milestones).map(([k, v]) => `${k} ${fmtT(v)}`).join(', ')}`);
+    rows.push(p);
+  }
+  focus = null;
+  for (const p of Object.keys(results) as Path[]) {
+    const own = results[p][p];
+    checks.push([`Weg ${p}: am 1. Tag Stufe 2–3 (ist ${day1[p]})`, day1[p]! >= 2 && day1[p]! <= 3]);
+    const others = PATHS.filter((q) => q !== p).map((q) => results[p][q]);
+    checks.push([`Weg ${p}: eigener Weg nach ${days} Tagen auf Stufe 3–5 (ist ${own})`, own >= 3 && own <= 5]);
+    checks.push([`Weg ${p}: eigener Weg klar vorn (andere ${others.join('/')})`, own >= Math.max(...others) + 2]);
+  }
 } else if (mode === 'dynastie') {
   runDynasties();
 } else {

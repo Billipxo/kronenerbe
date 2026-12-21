@@ -15,7 +15,7 @@ function cached(key: string, draw: (p: Px) => void) {
   return cache.get(key)!;
 }
 
-export type IconName = Resource | 'citizens' | 'menu' | 'close' | 'food' | 'crate' | 'scroll' | 'crown' | 'book' | 'advisor' | 'smile' | 'clock' | 'up' | 'sword' | 'heart' | 'heartEmpty' | 'camp' | 'down';
+export type IconName = Resource | 'citizens' | 'menu' | 'close' | 'food' | 'crate' | 'scroll' | 'crown' | 'book' | 'advisor' | 'smile' | 'clock' | 'up' | 'sword' | 'heart' | 'heartEmpty' | 'camp' | 'down' | 'hammer' | 'coin' | 'star';
 
 export function resIcon(r: IconName): string {
   return cached(r, (p) => {
@@ -145,6 +145,23 @@ export function resIcon(r: IconName): string {
         break;
       case 'down':
         p.poly([[2, 4], [10, 4], [6, 9]], 'r1');
+        break;
+      case 'mana':
+        p.poly([[6, 1], [10, 6], [6, 11], [2, 6]], (x, y) => (x + y > 12 ? 'v0' : x + y < 8 ? 'v2' : 'violet'));
+        p.set(5, 4, 'pl2');
+        break;
+      case 'hammer':
+        p.line([3, 10], [8, 5], 't1');
+        p.line([4, 10], [9, 5], 't2');
+        p.poly([[5, 2], [9, 0], [11, 4], [7, 6]], (x, y) => (x + y > 9 ? 's1' : 's3'));
+        break;
+      case 'coin':
+        p.blob(5, 7, 3.5, 3.5, (x, y) => (x + y > 12 ? 'y0' : 'y1'));
+        p.blob(8, 4.5, 3.5, 3.5, (x, y) => (x + y > 12 ? 'y0' : x + y < 9 ? 'y2' : 'y1'));
+        p.rect(7, 3, 2, 3, 'y0');
+        break;
+      case 'star':
+        p.poly([[6, 0], [7.6, 4.2], [12, 4.4], [8.6, 7.2], [9.8, 11.6], [6, 9], [2.2, 11.6], [3.4, 7.2], [0, 4.4], [4.4, 4.2]], (x, y) => (x + y > 11 ? 'v0' : x + y < 7 ? 'v2' : 'violet'));
         break;
       case 'up':
         p.poly([[6, 1], [11, 6], [8, 6], [8, 11], [4, 11], [4, 6], [1, 6]], 'g2');

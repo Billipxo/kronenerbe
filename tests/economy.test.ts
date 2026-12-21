@@ -121,13 +121,16 @@ describe('Wirtschaft', () => {
 
   it('jeder Ausbau passt ins Lager (keine Sackgasse)', () => {
     for (const type of Object.keys(BUILDINGS) as (keyof typeof BUILDINGS)[]) {
-      for (let level = 1; level < BUILDINGS[type].maxLevel; level++) {
-        const castleLvl = type === 'castle' ? level : Math.max(level, 1);
+      const d = BUILDINGS[type];
+      // Kleinste Burgstufe, auf der das Gebäude gebaut bzw. so weit ausgebaut werden darf
+      const minCastle = d.unlock?.castle ?? 1;
+      for (let level = 1; level < d.maxLevel; level++) {
+        const castleLvl = type === 'castle' ? level : d.wonder ? level + 3 : Math.max(level + 1, minCastle);
         const c = upgradeCost({ id: 0, type, x: 0, y: 0, level });
         for (const v of Object.values(c)) expect(v).toBeLessThanOrEqual(storageCap(castleLvl));
       }
-      const c = BUILDINGS[type].cost;
-      for (const v of Object.values(c)) expect(v).toBeLessThanOrEqual(storageCap(1));
+      const c = d.cost;
+      for (const v of Object.values(c)) expect(v).toBeLessThanOrEqual(storageCap(minCastle));
     }
   });
 

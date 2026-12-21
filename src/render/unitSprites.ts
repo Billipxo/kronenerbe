@@ -55,7 +55,8 @@ function horse(p: Px, x: number, y: number, col: Col, dark: Col, mane: Col, fram
 export type FigKind =
   | 'spear' | 'archer' | 'sword' | 'rider' | 'catapult'
   | 'thug' | 'bowman' | 'raider' | 'captain' | 'king'
-  | 'konrad' | 'mira' | 'alma';
+  | 'konrad' | 'mira' | 'alma'
+  | 'ballista' | 'knight' | 'merc' | 'golem' | 'gerold' | 'tower';
 
 export function figure(kind: FigKind, frame: number): HTMLCanvasElement {
   const p = new Px(FIG_W, FIG_H);
@@ -125,6 +126,60 @@ export function figure(kind: FigKind, frame: number): HTMLCanvasElement {
         p.line([x + 4, y - 8], [x + 6, y - 3], 's1');
         p.blob(x + 7, y - 2, 2, 2, 's0');
       }
+      break;
+    }
+    case 'ballista': {
+      p.rect(x - 7, y - 4, 14, 2, 't1');
+      p.blob(x - 5, y - 1.5, 2, 2, 't0');
+      p.blob(x + 4, y - 1.5, 2, 2, 't0');
+      p.rect(x - 1, y - 8, 2, 4, 't1');
+      p.line([x - 6, y - 13], [x, y - 9], 't0');
+      p.line([x - 6, y - 5], [x, y - 9], 't0');
+      p.rect(x - 5, y - 10, 12, 2, 't2');
+      if (frame) p.line([x + 6, y - 10], [x + 11, y - 10], 's3');
+      else p.line([x - 4, y - 9], [x + 7, y - 9], 's3');
+      break;
+    }
+    case 'knight':
+      horse(p, x, y, 's2', 's1', 'outline', frame);
+      p.rect(x - 7, y - 9, 13, 2, 'r1');
+      human(p, { tunic: 's2', tunicDark: 's1', legs: 's1', helmet: 's3', cape: 'r1' }, x - 1, y - 6, 0);
+      p.line([x - 4, y - 13], [x + 10 + frame * 2, y - 15 + frame * 3], 'y1');
+      p.set(x + 11 + frame * 2, y - 15 + frame * 3, 's3');
+      p.rect(x - 5, y - 15, 3, 5, 'b1');
+      break;
+    case 'merc':
+      human(p, { tunic: 'y0', tunicDark: 't1', legs: 't0', hair: 'e1' }, x, y, frame);
+      p.rect(x - 2, y - 15, 5, 1, 'r1');
+      if (frame) { p.line([x + 3, y - 10], [x + 10, y - 13], 's3'); p.rect(x + 9, y - 15, 2, 3, 's2'); }
+      else { p.line([x + 4, y - 6], [x + 4, y - 17], 't1'); p.rect(x + 4, y - 18, 3, 4, 's2'); }
+      break;
+    case 'golem': {
+      const dx = frame ? 2 : 0;
+      p.rect(x - 4, y - 4, 3, 4, 's0');
+      p.rect(x + 1, y - 4, 3, 4, 's0');
+      p.rect(x - 5, y - 14, 10, 10, 's1');
+      p.rect(x - 5, y - 14, 3, 10, 's0');
+      p.rect(x - 3, y - 19, 6, 5, 's2');
+      p.set(x + 1, y - 17, 'v2');
+      p.rect(x - 1, y - 11, 2, 3, 'violet');
+      p.rect(x + 5 + dx, y - 13 + (frame ? -1 : 0), 3, 7, 's2');
+      p.rect(x - 8, y - 13, 3, 7, 's1');
+      break;
+    }
+    case 'gerold':
+      human(p, { tunic: 'r0', tunicDark: 'outline', legs: 's0', helmet: 's2', cape: 'y0', big: true }, x - 1, y, frame);
+      if (frame) { p.line([x + 3, y - 13], [x + 11, y - 9], 't1'); p.rect(x + 10, y - 12, 3, 6, 's3'); }
+      else { p.line([x + 5, y - 6], [x + 5, y - 19], 't1'); p.rect(x + 4, y - 22, 4, 5, 's3'); }
+      p.set(x, y - 22, 'y2');
+      break;
+    case 'tower': {
+      p.rect(x - 6, y - 24, 12, 24, 's1');
+      p.rect(x - 6, y - 24, 4, 24, 's0');
+      for (let i = 0; i < 3; i++) p.rect(x - 6 + i * 5, y - 27, 3, 3, 's2');
+      p.rect(x - 1, y - 18, 2, 4, 'outline');
+      p.rect(x - 2, y - 5, 4, 5, 't1');
+      p.line([x + 2, y - 28], [x + 9, y - 28 + (frame ? 0 : -1)], 's3');
       break;
     }
     case 'konrad':

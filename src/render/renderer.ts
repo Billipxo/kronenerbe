@@ -34,6 +34,7 @@ export class Renderer {
   /** Gewähltes Gegnerlager. */
   selectedCamp: number | null = null;
   private camps: { id: number; x: number; y: number }[] = [];
+  private cursed: number[] = [];
   /** Umkreis eines Versorgungsgebäudes. */
   radius: { x: number; y: number; r: number } | null = null;
   private decor: Decor[] = [];
@@ -172,6 +173,7 @@ export class Renderer {
     ctx.drawImage(this.ghostLayer.canvas, this.ghostLayer.ox, this.ghostLayer.oy);
     ctx.globalAlpha = 1;
     this.camps = s.camps;
+    this.cursed = s.cursed ?? [];
     this.drawBlockMarks(t);
     this.drawWater(s, t);
     this.drawWaterfalls(t);
@@ -254,6 +256,19 @@ export class Renderer {
       const [bx, by] = blockXY(b);
       for (let y = 0; y < BLOCK; y++) for (let x = 0; x < BLOCK; x++) this.diamond(bx * BLOCK + x, by * BLOCK + y, col, a);
     };
+    // Verfluchtes Land: lila Schleier mit Funken
+    for (const b of this.cursed) {
+      mark(b, PAL.violet, 0.38 + 0.08 * Math.sin(t * 1.5 + b));
+      const [bx, by] = blockXY(b);
+      for (let i = 0; i < 6; i++) {
+        const h = hash(b, i, 7);
+        const ph = (t * 0.5 + (h % 100) / 25) % 3;
+        if (ph > 1) continue;
+        const [wx, wy] = local(bx * BLOCK + (h % BLOCK), by * BLOCK + ((h >> 5) % BLOCK), 0, 0);
+        this.ctx.fillStyle = i % 2 ? PAL.v2 : PAL.violet;
+        this.ctx.fillRect(Math.round(wx), Math.round(wy - 4 - ph * 10), 1, 2);
+      }
+    }
     if (this.expeditionBlock !== null) mark(this.expeditionBlock, PAL.y2, 0.15 + 0.12 * Math.sin(t * 3));
     if (this.selectedBlock !== null) mark(this.selectedBlock, Math.sin(t * 6) > 0 ? PAL.y2 : PAL.pl2, 0.3);
     if (this.radius) {

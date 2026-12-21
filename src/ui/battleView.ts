@@ -96,7 +96,7 @@ export class BattleView {
   private renderAbilities() {
     const box = this.root.querySelector('.b-abilities')!;
     box.innerHTML = this.b.abilities
-      .map((a) => `<button class="ab" data-b="ab:${a.id}"><span class="ab-name">${T.battle.abilities[a.id]}</span><span class="ab-cd"></span></button>`)
+      .map((a) => `<button class="ab" data-b="ab:${a.id}"><span class="ab-name">${T.battle.abilities[a.id]}</span>${a.mana ? `<span class="ab-mana">${a.mana} Mana</span>` : ''}<span class="ab-cd"></span></button>`)
       .join('');
   }
 
@@ -104,7 +104,8 @@ export class BattleView {
     const b = this.b;
     (this.root.querySelector('.own i') as HTMLElement).style.width = `${Math.round(sideShare(b, 0) * 100)}%`;
     (this.root.querySelector('.foe i') as HTMLElement).style.width = `${Math.round(sideShare(b, 1) * 100)}%`;
-    this.root.querySelector('.time')!.textContent = `${Math.floor(b.t)} s`;
+    const manaLeft = b.abilities.some((a) => a.mana) ? ` · ${Math.floor(b.mana - b.manaUsed)} Mana` : '';
+    this.root.querySelector('.time')!.textContent = `${Math.floor(b.t)} s${manaLeft}`;
     const ban = this.root.querySelector('.b-banner') as HTMLElement;
     const showBanner = !!b.banner && b.t - b.banner.at < 2.5 && !b.result;
     if (showBanner) ban.textContent = T.battle.banners[b.banner!.key];
@@ -138,6 +139,7 @@ export class BattleView {
     if (r.win) {
       parts.push(`<h3>${T.battle.loot}</h3><ul class="gains">${list(r.loot, T.res)}</ul>`);
       if (this.b.used) parts.push(`<p class="muted small">${T.battle.activeBonus(Math.min(3, this.b.used) * 10)}</p>`);
+      if (r.conquered !== null) parts.push(`<p class="good"><b>${T.battle.conquered}</b></p>`);
       if (r.item) parts.push(`<p><b>${T.battle.itemFound}</b> ${T.itemName(r.item)}</p>`);
     } else {
       parts.push(`<p>${T.battle.lostInfo}</p>`);
@@ -146,6 +148,7 @@ export class BattleView {
     }
     const lost = list(r.lost as Record<string, number>, T.units);
     if (lost) parts.push(`<h3>${T.battle.fallen}</h3><ul class="gains">${lost}</ul>`);
+    if (r.mana) parts.push(`<p class="muted small">${T.battle.manaUsed(r.mana)}</p>`);
     for (const h of r.heroUps) parts.push(`<p>${T.battle.heroUp(T.heroes[h].name)}</p>`);
     parts.push(`<p class="muted small">${T.battle.duration(r.seconds)}</p>`);
     parts.push(`<div class="row"><button class="btn primary" data-b="close">${T.ok}</button></div>`);
@@ -276,7 +279,7 @@ export class BattleView {
       return;
     }
     const kind = g.key as FigKind;
-    const shown = g.kind === 'hero' ? 1 : Math.min(4, Math.max(1, Math.ceil(n / 5)));
+    const shown = g.kind === 'hero' || g.kind === 'tower' ? 1 : Math.min(4, Math.max(1, Math.ceil(n / 5)));
     const attacking = g.ranged ? b.t - g.shotAt < 0.3 : g.target >= 0 && Math.floor(t * 3 + g.id) % 2 === 0;
     const hit = b.t - g.hitAt < 0.12 && Math.floor(t * 20) % 2 === 0;
     const charge = g.side === 0 && !g.ranged && (b.until.charge ?? -1) > b.t;
@@ -302,11 +305,46 @@ export class BattleView {
     ctx.fillRect((bx + 0.5) * z, (by + 0.5) * z, Math.max(0, 15 * share) * z, 2 * z);
     ctx.font = `600 ${Math.max(10, 6 * z)}px 'Pixelify Sans', monospace`;
     ctx.textAlign = 'center';
-    const label = g.kind === 'hero' ? T.heroes[g.key as 'konrad'].name : g.key === 'king' ? 'Grimmbart' : String(n);
+    const label = g.kind === 'hero' ? T.heroes[g.key as 'konrad'].name : g.key === 'king' ? 'Grimmbart' : g.kind === 'tower' ? `${T.battle.tower} ${n}` : String(n);
     ctx.fillStyle = PAL.outline;
     ctx.fillText(label, x * z + 1, (by + 9) * z + 1);
     ctx.fillStyle = PAL.pl2;
     ctx.fillText(label, x * z, (by + 9) * z);
+  }
+
+  /** Feuerball fällt vom Himmel, Eiswand wächst, Spaltschlag blitzt. */
+  private drawSpell(kind: 'fire' | 'ice' | 'cleave', k: number, [x, y]: [number, number]) {
+    const { ctx, scale: z } = this;
+    const px = (xx: number, yy: number, w: number, h: number, c: string) => { ctx.fillStyle = c; ctx.fillRect(Math.round(xx) * z, Math.round(yy) * z, w * z, h * z); };
+    if (kind === 'fire') {
+      if (k < 0.5) {
+        const q = k / 0.5;
+        const fx = x - 30 + 30 * q, fy = y - 70 + 60 * q;
+        px(fx - 2, fy - 2, 5, 5, PAL.a1);
+        px(fx - 1, fy - 1, 3, 3, PAL.y2);
+        px(fx - 5, fy - 5, 2, 2, PAL.a2);
+        px(fx - 8, fy - 8, 1, 1, PAL.a0);
+      } else {
+        const r = 4 + (k - 0.5) * 30;
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          px(x + Math.cos(a) * r, y - 10 + Math.sin(a) * r * 0.6, 2, 2, i % 3 ? PAL.a1 : PAL.y2);
+        }
+        px(x - 3, y - 13, 7, 6, k < 0.75 ? PAL.y2 : PAL.a2);
+      }
+    } else if (kind === 'ice') {
+      const h = Math.min(1, k * 3) * 18;
+      ctx.globalAlpha = k > 0.8 ? (1 - k) * 5 : 1;
+      for (let i = -2; i <= 2; i++) {
+        const hh = h * (1 - Math.abs(i) * 0.2);
+        px(x + i * 3 - 10, y - hh, 2, hh, i % 2 ? PAL.w3 : PAL.w2);
+        px(x + i * 3 - 10, y - hh, 2, 1, PAL.foam);
+      }
+      ctx.globalAlpha = 1;
+    } else {
+      const w = 6 + k * 16;
+      for (let i = 0; i < w; i++) px(x - w / 2 + i, y - 18 + i * 0.6, 1, 1, i % 2 ? PAL.s3 : PAL.pl2);
+    }
   }
 
   private drawFx(t: void | number) {
@@ -314,11 +352,16 @@ export class BattleView {
     const { ctx, scale: z, b } = this;
     for (const f of b.fx) {
       const age = b.t - f.at;
-      const dur = f.kind === 'stone' ? 0.8 : f.kind === 'volley' ? 0.7 : f.kind === 'swing' ? 0.4 : 0.5;
+      const dur = f.kind === 'stone' ? 0.8 : f.kind === 'volley' ? 0.7 : f.kind === 'swing' ? 0.4 : f.kind === 'fire' ? 0.9 : f.kind === 'ice' ? 1.2 : 0.5;
       if (age < 0 || age > dur) continue;
-      const from = b.groups[f.from], to = b.groups[f.to];
-      if (!from || !to) continue;
       const k = age / dur;
+      const tgt = b.groups[f.to];
+      if (tgt && (f.kind === 'fire' || f.kind === 'ice' || f.kind === 'cleave')) {
+        this.drawSpell(f.kind, k, this.place(tgt));
+        continue;
+      }
+      const from = b.groups[f.from], to = tgt;
+      if (!from || !to) continue;
       const [x0, y0] = this.place(from), [x1, y1] = this.place(to);
       let x: number, y: number;
       if (f.kind === 'swing') {

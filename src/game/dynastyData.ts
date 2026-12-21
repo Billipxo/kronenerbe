@@ -3,6 +3,7 @@
  * Nur Daten und reine Hilfen, damit es keine Kreise beim Laden gibt.
  */
 import type { Effect } from './research';
+import type { Path } from './types';
 
 /* ---------------- Eigenschaften der Erben ---------------- */
 
@@ -136,7 +137,7 @@ export const RARITY_WEIGHTS = [64, 28, 8];
 
 /* ---------------- Vermächtnis ---------------- */
 
-export type LegacySpecial = 'startRes' | 'startTroops' | 'heroStart' | 'traits1' | 'traits2' | 'heir4' | 'reroll';
+export type LegacySpecial = 'startRes' | 'startTroops' | 'heroStart' | 'traits1' | 'traits2' | 'heir4' | 'reroll' | 'pathStart';
 
 export interface LegacyDef {
   id: string;
@@ -146,6 +147,8 @@ export interface LegacyDef {
   effect?: (level: number) => Effect[];
   special?: LegacySpecial;
   requires?: string;
+  /** Wegabhängig: Eine frühere Dynastie muss in diesem Weg Meisterschaft 3 erreicht haben (Stufe 2: Meisterschaft 5). */
+  path?: Path;
 }
 
 export const LEGACY: LegacyDef[] = [
@@ -163,6 +166,11 @@ export const LEGACY: LegacyDef[] = [
   { id: 'lineage', costs: [40, 90], special: 'traits1' },
   { id: 'court', costs: [70], special: 'heir4', requires: 'lineage' },
   { id: 'oracle', costs: [45, 90], special: 'reroll' },
+  /* Etappe 5: wegabhängig */
+  { id: 'guildBuilder', costs: [60, 140], special: 'pathStart', path: 'builder' },
+  { id: 'guildGeneral', costs: [60, 140], special: 'pathStart', path: 'general' },
+  { id: 'guildMerchant', costs: [60, 140], special: 'pathStart', path: 'merchant' },
+  { id: 'guildMage', costs: [60, 140], special: 'pathStart', path: 'mage' },
 ];
 
 export const legacyById = (id: string) => LEGACY.find((x) => x.id === id);

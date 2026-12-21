@@ -1,6 +1,6 @@
 import type { Effect } from './research';
 
-export const RESOURCES = ['wood', 'stone', 'wheat', 'fish', 'flour', 'bread', 'ore', 'iron', 'weapons', 'armor', 'gold'] as const;
+export const RESOURCES = ['wood', 'stone', 'wheat', 'fish', 'flour', 'bread', 'ore', 'iron', 'weapons', 'armor', 'gold', 'mana'] as const;
 export type Resource = (typeof RESOURCES)[number];
 export type ResourceMap = Record<Resource, number>;
 export type Cost = Partial<ResourceMap>;
@@ -18,7 +18,9 @@ export interface Tile {
 export type BuildingType =
   | 'castle' | 'house' | 'woodcutter' | 'quarry' | 'farm' | 'fisher' | 'well'
   | 'mill' | 'bakery' | 'mine' | 'smelter' | 'smithy' | 'storehouse' | 'tavern' | 'guardhouse'
-  | 'barracks' | 'range' | 'stable' | 'workshop' | 'scout';
+  | 'barracks' | 'range' | 'stable' | 'workshop' | 'scout'
+  /* Etappe 5: Spielwege */
+  | 'market' | 'magetower' | 'tower' | 'herohall' | 'warschool' | 'mercs' | 'garden' | 'cathedral' | 'observatory';
 
 export interface Building {
   id: number;
@@ -51,11 +53,11 @@ export type QuestSlot = { quest: Quest } | { readyAt: number };
 
 /* ---------- Truppen und Kämpfe (Etappe 3) ---------- */
 
-export const UNIT_TYPES = ['spear', 'archer', 'sword', 'rider', 'catapult'] as const;
+export const UNIT_TYPES = ['spear', 'archer', 'sword', 'rider', 'catapult', 'ballista', 'knight', 'merc', 'golem'] as const;
 export type UnitType = (typeof UNIT_TYPES)[number];
 export const ENEMY_TYPES = ['thug', 'bowman', 'raider', 'captain', 'king'] as const;
 export type EnemyType = (typeof ENEMY_TYPES)[number];
-export const HERO_IDS = ['konrad', 'mira', 'alma'] as const;
+export const HERO_IDS = ['konrad', 'mira', 'alma', 'gerold'] as const;
 export type HeroId = (typeof HERO_IDS)[number];
 export type Row = 'front' | 'back';
 export type ItemSlot = 'weapon' | 'armor' | 'charm';
@@ -177,6 +179,28 @@ export interface GameState {
   buffs: Buff[];
   /** Ende der Dynastie; danach wird nicht mehr weitergerechnet. */
   ended: DynastyEnd | null;
+  /* Etappe 5 */
+  /** Meisterschaftspunkte je Spielweg. */
+  mastery: Record<Path, number>;
+  /** Karawanen unterwegs. */
+  caravans: Caravan[];
+  /** Verfluchte Gebiete (Blocknummern): nur Magier können sie reinigen. */
+  cursed: number[];
+  /** Gereinigte Gebiete: Magiertürme dort arbeiten stärker. */
+  purified: number[];
+  /** Marktdruck je Rohstoff: eigene Verkäufe drücken den Preis, Käufe heben ihn; klingt mit der Zeit ab. */
+  market: Partial<Record<Resource, number>>;
+  /** Neue Meisterschaftsstufen, die die Oberfläche noch melden soll. */
+  masteryUps?: { path: Path; level: number }[];
+}
+
+export interface Caravan {
+  route: number;
+  res: Resource;
+  amount: number;
+  /** Erlös in Gold bei Rückkehr. */
+  gold: number;
+  endsAt: number;
 }
 
 export type Path = 'builder' | 'general' | 'merchant' | 'mage';
@@ -233,6 +257,8 @@ export interface ChronicleEntry {
   citizens: number;
   battlesWon: number;
   blessings: string[];
+  /** Meisterschaftsstufen am Ende (ab Etappe 5). */
+  mastery?: Record<Path, number>;
 }
 
 export interface Meta {
@@ -244,6 +270,8 @@ export interface Meta {
   /** Stufen der Vermächtnis-Boni. */
   legacy: Record<string, number>;
   chronicle: ChronicleEntry[];
+  /** Beste erreichte Meisterschaftsstufe je Weg über alle Dynastien (schaltet Vermächtnis frei). */
+  mastered: Record<Path, number>;
   bestiary: Partial<Record<EnemyType, { seen: number; defeated: number }>>;
 }
 

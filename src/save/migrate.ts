@@ -1,7 +1,9 @@
 import { generateWorld, START_OFFSET, startBlocks, WORLD_SIZE } from '../game/land';
 import { defaultFormation, FIRST_CAMP_AT } from '../game/military';
 import { EMPIRE_V3_INSERT_AT, EMPIRE_V3_INSERTED, initialQuests } from '../game/quests';
-import { dynastyStart, militaryStart, newGame, SAVE_VERSION } from '../game/sim';
+import { dynastyStart, militaryStart, newGame, pathStart, SAVE_VERSION } from '../game/sim';
+import { MASTERY_AT, pickCursed, TRADE_GOODS } from '../game/paths';
+import { BLOCKS } from '../game/land';
 import { founder, makeHeirs, newMeta } from '../game/dynasty';
 import { blessingById, legacyById, NAME_COUNT, traitById } from '../game/dynastyData';
 import { eventById, FIRST_EVENT_AT } from '../game/events';
@@ -52,6 +54,13 @@ export const MIGRATIONS: Record<number, Migration> = {
       heir: founder(s.seed >>> 0),
       heirChoices: [],
     };
+  },
+  /** Etappe 5: Spielwege. Der Weg, zu dem der Herrscher neigt, startet auf Stufe 1; verfluchtes Land nur außerhalb des Reichs. */
+  4: (s) => {
+    const owned: number[] = Array.isArray(s.owned) ? s.owned : startBlocks();
+    const start = pathStart(s.seed >>> 0, owned);
+    if (s.heir && PATHS.includes(s.heir.leaning)) start.mastery[s.heir.leaning as keyof typeof start.mastery] = MASTERY_AT[1];
+    return { ...s, ...start, meta: s.meta ? { ...s.meta, mastered: { builder: 0, general: 0, merchant: 0, mage: 0 } } : s.meta };
   },
 };
 
@@ -128,6 +137,25 @@ function repair(s: any, version: number): GameState {
     },
     ...repairMilitary(s, fresh),
     ...repairDynasty(s),
+    ...repairPaths(s),
+  };
+}
+
+function repairPaths(s: any) {
+  const blocks = (v: unknown) => (Array.isArray(v) ? v.filter((b) => Number.isInteger(b) && b >= 0 && b < BLOCKS * BLOCKS) : []);
+  const owned: number[] = Array.isArray(s.owned) ? s.owned : startBlocks();
+  const market: Record<string, number> = {};
+  for (const r of TRADE_GOODS) if (Number.isFinite(s.market?.[r])) market[r] = s.market[r];
+  return {
+    mastery: Object.fromEntries(PATHS.map((p) => [p, Math.max(0, num(s.mastery?.[p]))])) as Record<(typeof PATHS)[number], number>,
+    caravans: Array.isArray(s.caravans)
+      ? s.caravans.filter((c: any) => c && RESOURCES.includes(c.res) && Number.isFinite(c.endsAt) && Number.isFinite(c.gold)).map((c: any) => ({
+          route: Math.max(0, Math.min(2, Math.floor(num(c.route)))), res: c.res, amount: num(c.amount), gold: num(c.gold), endsAt: num(c.endsAt),
+        }))
+      : [],
+    cursed: Array.isArray(s.cursed) ? blocks(s.cursed).filter((b: number) => !owned.includes(b)) : pickCursed(s.seed >>> 0, owned),
+    purified: blocks(s.purified),
+    market,
   };
 }
 
@@ -153,6 +181,7 @@ function repairDynasty(s: any) {
     legacy,
     chronicle: Array.isArray(m.chronicle) ? m.chronicle.filter((c: any) => c && typeof c === 'object' && repairHeir(c.heir)) : [],
     bestiary,
+    mastered: Object.fromEntries(PATHS.map((p) => [p, Math.max(0, Math.min(5, Math.floor(num(m.mastered?.[p]))))])) as Meta['mastered'],
   };
   const heir = repairHeir(s.heir);
   let heirChoices = Array.isArray(s.heirChoices) ? s.heirChoices.map(repairHeir).filter(Boolean) as Heir[] : [];

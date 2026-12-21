@@ -5,7 +5,7 @@ import { claimQuest, currentEmpire, questDone, questProgress, questsUnlocked } f
 import type { EmpireGoal } from '../game/quests';
 import { RESEARCH, researchById } from '../game/research';
 import {
-  activeNeeds, ascentMissing, buildCost, buildingAt, canAfford, cap, citizens, citizensByClass, classOf, covered, happyFactor,
+  activeNeeds, ascentMissing, branchOpen, buildCost, buildingAt, canAfford, cap, citizens, citizensByClass, classOf, covered, happyFactor,
   hasAdvisor, housingOf, inputRate, landCost, landProblem, landTime, lastRun, levelLimit, lockedBy, neighborBonus,
   neighborBonusParts, outputRate, placeProblem, productionRates, researchAvailable, researchProblem, satisfaction,
   sendSettlers, settlementProgress, startResearch, taxRate, tileAt, upgrade, upgradeCost, upgradeProblem, workersNeeded, workRatio,
@@ -23,6 +23,9 @@ import { abdicate, chooseBlessing, chooseHeir, buyLegacy, rerollBlessings } from
 import { blessingById } from '../game/dynastyData';
 import { resolveEvent } from '../game/events';
 import { portraitUrl } from '../render/portraits';
+import { buyLand, castSpell, payTribute, purify, sendCaravan, trade, tradeLot } from '../game/paths';
+import type { SpellId } from '../game/paths';
+import { landExtraHtml, marketHtml, spellsHtml, tributeHtml, waysHtml, wonderHtml } from './pathsUi';
 import {
   blessingChoiceHtml, chronicleHtml, dynastyHtml, endHtml, eventHtml, heirChoiceHtml, legacyHtml, outcomeHtml,
 } from './dynastyUi';
@@ -61,6 +64,8 @@ const bar = (v: number, cls = '') => `<span class="bar ${cls}"><i style="width:$
 
 export class Ui {
   private sheet: Sheet = { kind: 'none' };
+  /** Ware für die nächste Karawane. */
+  private caravanRes: Resource = 'wood';
   private sheetEl = $('#sheet');
   private topEl = $('#hud-top');
   private toolEl = $('#toolbar');
@@ -77,6 +82,7 @@ export class Ui {
       if (!chip) return;
       if (chip.dataset.res === 'storage') this.openStorage();
       else if (chip.dataset.res === 'citizens') this.openRealm();
+      else if (chip.dataset.res === 'mana') this.openStorage();
       else this.toast(chip.dataset.tip ?? '');
     });
     this.statusEl.addEventListener('click', (e) => {
@@ -116,7 +122,7 @@ export class Ui {
         return;
       }
       const st = landBuyable(s, block);
-      if (st === 'far') return this.clearSelection();
+      if (st === 'far' && !s.cursed.includes(block)) return this.clearSelection();
       this.sheet = { kind: 'land', block };
     } else {
       const b = buildingAt(s, x, y);
@@ -197,6 +203,7 @@ export class Ui {
   /* ---------- Anzeige ---------- */
 
   render(force = false) {
+    this.masteryNews();
     this.renderTop();
     this.renderToolbar();
     this.renderStatus();
@@ -240,10 +247,13 @@ export class Ui {
       chip('citizens', resIcon('citizens'), String(c), need > c ? `Arbeit: ${need}` : `${happy} %`,
         `${T.citizens}: ${c}`, need > c ? 'warn' : ''),
       chip('storage', resIcon('crate'), T.storageTitle, `bis ${fmt(limit)}`, T.storageTitle),
-    ].join('');
-    if (html !== this.topEl.dataset.h) {
-      this.topEl.innerHTML = html;
-      this.topEl.dataset.h = html;
+    ];
+    // Mana erst zeigen, wenn es einen Magierturm gibt (statt des Lagers, das es auch im Lagerfenster gibt)
+    if (s.buildings.some((b) => b.type === 'magetower') || s.resources.mana >= 1) html[html.length - 1] = resChip('mana');
+    const htmlStr = html.join('');
+    if (htmlStr !== this.topEl.dataset.h) {
+      this.topEl.innerHTML = htmlStr;
+      this.topEl.dataset.h = htmlStr;
     }
   }
 
@@ -278,6 +288,7 @@ export class Ui {
       parts.push(`${img(resIcon('book'))} ${T.research.names[s.research.current.id]}: ${duration(left)}`);
     }
     if (s.expedition) parts.push(`${img(resIcon('citizens'))} ${T.land.underway(duration(s.expedition.endsAt - s.simTime))}`);
+    for (const c of s.caravans) parts.push(`${img(resIcon('coin'))} ${T.ways.caravan.underway(T.ways.caravan.routes[c.route], duration(c.endsAt - s.simTime))}`);
     if (s.camps.length) parts.push(`<span class="bad">${img(resIcon('camp'))} ${T.camp.brake(Math.round(brake(s) * 100))}</span>`);
     if (s.event) parts.push(`<button class="pill" data-pill="event">${img(resIcon('scroll'))} ${T.dyn.eventPill}</button>`);
     if (s.blessingOffers.length) parts.push(`<button class="pill" data-pill="bless">${img(resIcon('crown'))} ${T.dyn.chooseBlessing}</button>`);
@@ -311,7 +322,7 @@ export class Ui {
     else if (sh.kind === 'camp') {
       const c = s.camps.find((q) => q.id === sh.id);
       html = c
-        ? `${this.header(c.boss ? T.dyn.bossCamp : T.camp.title, '', `<img class="thumb" src="${thumbUrl(this.r.campSprite(!!c.boss).frames[0], c.boss ? 'boss' : 'camp')}" alt="">`)}${campHtml(s, c)}`
+        ? `${this.header(c.boss ? T.dyn.bossCamp : T.camp.title, '', `<img class="thumb" src="${thumbUrl(this.r.campSprite(!!c.boss).frames[0], c.boss ? 'boss' : 'camp')}" alt="">`)}${campHtml(s, c)}${tributeHtml(s, c)}`
         : '';
     }
     else if (sh.kind === 'building') {
@@ -351,7 +362,11 @@ export class Ui {
   private lockText(type: BuildingType) {
     const l = lockedBy(this.s, type);
     if (!l) return '';
-    return 'settlement' in l ? T.lockSettlement(T.settlement[l.settlement]) : T.lockCraftsmen;
+    if ('settlement' in l) return T.lockSettlement(T.settlement[l.settlement]);
+    if ('castle' in l) return T.lockCastle(l.castle);
+    if ('path' in l) return T.lockPath(T.dyn.paths[l.path], l.level);
+    if ('unique' in l) return T.lockUnique;
+    return T.lockCraftsmen;
   }
 
   private tileHtml(s: GameState, sh: Extract<Sheet, { kind: 'tile' }>) {
@@ -387,6 +402,9 @@ export class Ui {
     const groups: Record<string, string[]> = {};
     for (const type of BUILD_MENU) {
       const d = BUILDINGS[type];
+      // Gebäude der Spielwege erscheinen erst, wenn die Meisterschaft reicht (der Bildschirm bleibt ruhig)
+      const lock = lockedBy(s, type);
+      if (lock && ('path' in lock || 'unique' in lock)) continue;
       const prob = placeProblem(s, type, sh.x, sh.y);
       const c = buildCost(s, type);
       const afford = canAfford(s, c);
@@ -411,12 +429,15 @@ export class Ui {
     const prob = landProblem(s, block);
     const c = landCost(s);
     let action = '';
+    if (s.cursed.includes(block)) {
+      return `${this.header(T.ways.cursed.title, T.ways.cursed.info)}<div class="body"><p>${T.land.contains} ${contents}</p>${landExtraHtml(s, block)}</div>`;
+    }
     if (s.expedition?.block === block) action = `<p>${T.land.underway(duration(s.expedition.endsAt - s.simTime))}</p>`;
     else if (prob === 'limit') action = `<p class="muted">${T.land.limit(T.settlement[s.settlement + 1] ?? '')}</p>`;
     else if (prob === 'busy') action = `<p class="muted">${T.land.busy}</p>`;
     else action = `<div class="costs">${this.costHtml(c)}</div><p class="muted">${T.land.time(duration(landTime(s)))}</p>
       <button class="btn primary wide" data-act="settle" ${prob ? 'disabled' : ''}>${T.land.send}</button>`;
-    return `${this.header(T.land.title, T.land.info)}<div class="body"><p>${T.land.contains} ${contents}</p>${action}</div>`;
+    return `${this.header(T.land.title, T.land.info)}<div class="body"><p>${T.land.contains} ${contents}</p>${action}${landExtraHtml(s, block)}</div>`;
   }
 
   private buildingHtml(s: GameState, b: Building) {
@@ -464,7 +485,8 @@ export class Ui {
       }
     }
     const sub = d.maxLevel > 1 ? T.level(b.level, Math.min(d.maxLevel, levelLimit(s, b) + (b.type === 'castle' ? 0 : 0)) === d.maxLevel ? d.maxLevel : d.maxLevel) : '';
-    const extra = trainingHtml(s, b) + (b.type === 'smithy' ? forgeHtml(s) : '');
+    const extra = trainingHtml(s, b) + (b.type === 'smithy' ? forgeHtml(s) : '') + (b.type === 'market' ? marketHtml(s, this.caravanRes) : '')
+      + (b.type === 'magetower' ? spellsHtml(s) : '') + (d.wonder ? wonderHtml(s, b) : '');
     return `${this.header(T.building[b.type], sub, this.thumb(b.type, b.level))}
       <div class="body"><p class="muted">${T.buildingInfo[b.type]}</p>${lines.join('')}${action}${extra}</div>`;
   }
@@ -536,6 +558,57 @@ export class Ui {
           this.clearSelection();
         }
         break;
+      case 'sell':
+      case 'buy': {
+        const r = el.dataset.r as Resource;
+        const lot = tradeLot(s, cap(s));
+        const g = trade(s, r, el.dataset.act === 'sell', cap(s));
+        if (g) this.toast(el.dataset.act === 'sell' ? T.ways.market.sold(lot, T.res[r], g) : T.ways.market.bought(lot, T.res[r], g));
+        this.act.changed();
+        this.render(true);
+        break;
+      }
+      case 'cres':
+        this.caravanRes = el.dataset.r as Resource;
+        this.render(true);
+        break;
+      case 'caravan':
+        if (sendCaravan(s, Number(el.dataset.route), this.caravanRes, cap(s))) {
+          this.toast(T.ways.caravan.sent);
+          this.act.changed();
+          this.render(true);
+        }
+        break;
+      case 'spell': {
+        const id = el.dataset.sp as SpellId;
+        if (castSpell(s, id)) {
+          this.toast(T.ways.spells.cast_done(T.ways.spells.names[id]));
+          this.act.changed();
+          this.render(true);
+        }
+        break;
+      }
+      case 'tribute':
+        if (sh.kind === 'camp' && payTribute(s, sh.id)) {
+          this.toast(T.ways.tribute.done);
+          this.act.changed();
+          this.clearSelection();
+        }
+        break;
+      case 'buyland':
+        if (sh.kind === 'land' && buyLand(s, sh.block)) {
+          this.toast(T.ways.buyLand.done);
+          this.act.changed();
+          this.clearSelection();
+        }
+        break;
+      case 'purify':
+        if (sh.kind === 'land' && purify(s, sh.block)) {
+          this.toast(T.ways.cursed.done);
+          this.act.changed();
+          this.clearSelection();
+        }
+        break;
     }
   }
 
@@ -553,6 +626,10 @@ export class Ui {
     if (s.buildings.length >= 5 && show('needs', T.hints.needs)) return;
     if (questsUnlocked(s) && show('quests', T.hints.quests)) return;
     if (researchAvailable(s) && show('research', T.hints.research)) return;
+    if (s.heir && researchAvailable(s) && show('ways', T.ways.hints.ways)) return;
+    if (s.buildings.some((b) => b.type === 'market') && show('market', T.ways.hints.market)) return;
+    if (s.buildings.some((b) => b.type === 'magetower') && show('magetower', T.ways.hints.magetower)) return;
+    if (s.cursed.some((b) => landBuyable(s, b) === null) && show('cursed', T.ways.hints.cursed)) return;
     if (s.stats.questsDone >= 6 && show('land', T.hints.land)) return;
     if (s.buildings.length >= 6 && show('castle', T.hints.castle)) return;
     if (castleLevel3(s) && show('ascent', T.hints.ascent)) return;
@@ -563,6 +640,15 @@ export class Ui {
     if (totalSoldiers(s) > 0 && show('army', T.hints.army)) return;
     if (s.heroes.length > 1 && show('hero', T.hints.hero)) return;
     if (smithyLevel(s) && show('forge', T.hints.forge)) return;
+  }
+
+  /** Neue Meisterschaftsstufen melden (sie entstehen beim Handeln, im Kampf und in der Simulation). */
+  private masteryNews() {
+    const ups = this.s.masteryUps;
+    if (!ups?.length) return;
+    this.s.masteryUps = [];
+    this.toast(ups.map((u) => T.ways.levelUp(T.dyn.paths[u.path], u.level)).join(' · '));
+    if (this.act.markHint('levelUp')) this.hint(T.ways.hints.levelUp);
   }
 
   /* ---------- Fenster ---------- */
@@ -721,15 +807,17 @@ export class Ui {
         <p>${T.citizens}: <b>${citizens(s)}</b> · ${T.classes.peasant} ${cls.peasant} · ${T.classes.craftsman} ${cls.craftsman} · ${T.classes.noble} ${cls.noble}</p>
         <h3>${T.happiness}: ${Math.round(satisfaction(s) * 100)} %</h3>
         <p class="muted">${T.productionFactor(Math.round(happyFactor(s) * 100))}${workRatio(s) < 1 ? ' · ' + T.workersShort : ''}</p>
-        <ul class="needs-list">${needs}</ul>${goal}`;
+        <ul class="needs-list">${needs}</ul>${goal}${s.heir ? waysHtml(s) : ''}`;
     }, () => undefined);
   }
 
   openResearch() {
     this.liveModal(T.research.title, () => {
       const s = this.s;
-      const branches = ['economy', 'building'];
-      return branches.map((br) => `<h3>${T.research.branches[br]}</h3><div class="research">${RESEARCH.filter((r) => r.branch === br).map((r) => {
+      const branches = ['economy', 'building', ...(['trade', 'magic'] as const).filter((br) => branchOpen(s, br))];
+      const locked = (['trade', 'magic'] as const).filter((br) => !branchOpen(s, br) && researchAvailable(s))
+        .map((br) => `<p class="muted small">${T.research.branchLocked[br]}</p>`).join('');
+      return locked + branches.map((br) => `<h3>${T.research.branches[br]}</h3><div class="research">${RESEARCH.filter((r) => r.branch === br).map((r) => {
         const done = s.research.done.includes(r.id);
         const running = s.research.current?.id === r.id;
         const p = researchProblem(s, r.id);

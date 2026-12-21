@@ -4,8 +4,11 @@
  * „Sofort auflösen“, in den Tests und im Zeitraffer.
  */
 import {
-  ABILITIES, ENEMIES, HEROES, INJURY_TIME, UNITS, armyPct, campPower, counter, giveHeroXp, heroReady, heroStats, makeItem, unitStats,
+  ABILITIES, ENEMIES, HEROES, INJURY_TIME, UNITS, armyPct, campPower, counter, giveHeroXp, heroReady, heroStats, makeItem, spellMana,
+  towerGuards, towerStats, unitStats,
 } from './military';
+import { gainMastery, hasPerk } from './paths';
+import { landBuyable } from './land';
 import type { AbilityId, UnitClass } from './military';
 import { hash, mulberry32 } from './rng';
 import { cap } from './sim';
@@ -27,6 +30,8 @@ export const SMOKE = 0.4;
 export const MORALE = [0.65, 1.35];
 /** Wirkung der Fähigkeiten. */
 export const SHIELD = 0.65, CHARGE = 1.35, RALLY = 1.35;
+/** Zauber: Feuerball trifft die stärkste Gegnergruppe, Eiswand schwächt alle Gegner. Spaltschlag (Gerold) trifft die vordere Reihe. */
+export const FIREBALL = 0.3, FIREBALL_BIG = 0.08, ICEWALL = 0.5, CLEAVE = 7;
 /** Schadensskala: bestimmt, wie lange Kämpfe dauern. */
 export const DMG_SCALE = 0.065;
 
@@ -34,7 +39,7 @@ export interface BGroup {
   id: number;
   side: 0 | 1;
   key: string;
-  kind: 'unit' | 'enemy' | 'hero';
+  kind: 'unit' | 'enemy' | 'hero' | 'tower';
   cls: UnitClass;
   ranged: boolean;
   big: boolean;
@@ -53,7 +58,7 @@ export interface BGroup {
 }
 
 export interface Fx {
-  kind: 'arrow' | 'stone' | 'volley' | 'swing';
+  kind: 'arrow' | 'stone' | 'volley' | 'swing' | 'fire' | 'ice' | 'cleave';
   from: number;
   to: number;
   at: number;
@@ -63,7 +68,10 @@ export interface Battle {
   campId: number;
   t: number;
   groups: BGroup[];
-  abilities: { id: AbilityId; readyAt: number }[];
+  abilities: { id: AbilityId; readyAt: number; mana?: number }[];
+  /** Mana, das für Zauber bereitsteht, und was davon verbraucht ist. */
+  mana: number;
+  manaUsed: number;
   until: Partial<Record<AbilityId, number>>;
   trait: Camp['trait'];
   used: number;
@@ -108,21 +116,28 @@ export function createBattle(s: GameState, camp: Camp, f: Formation = s.formatio
     const st = heroStats(s, h);
     add({ side: 0, key: h.id, kind: 'hero', cls: d.cls, ranged: d.ranged, big: false, row: f.rows[h.id], hpPer: st.hp, atk: st.atk }, 1);
   }
+  const tw = towerGuards(s);
+  if (tw) {
+    const st = towerStats(s);
+    add({ side: 0, key: 'tower', kind: 'tower', cls: 'ranged', ranged: true, big: false, row: 'back', hpPer: st.hp, atk: st.atk }, tw);
+  }
   for (const u of camp.units) {
     const d = ENEMIES[u.type];
     add({ side: 1, key: u.type, kind: 'enemy', cls: d.cls, ranged: d.ranged, big: !!d.big, row: d.row, hpPer: d.hp, atk: d.atk }, u.count);
   }
   const cdFactor = 1 - armyPct(s, 'cooldown');
   const abilities: Battle['abilities'] = [];
-  for (const id of ['shieldwall', 'volley', 'charge', 'rally'] as AbilityId[]) {
+  for (const id of ['shieldwall', 'volley', 'charge', 'cleave', 'rally'] as AbilityId[]) {
     const hero = ABILITIES[id].hero;
     if (hero && !groups.some((g) => g.key === hero)) continue;
     abilities.push({ id, readyAt: 4 });
   }
+  if (hasPerk(s, 'mage', 1)) abilities.push({ id: 'fireball', readyAt: 2, mana: spellMana(s, 'fireball') });
+  if (hasPerk(s, 'mage', 3)) abilities.push({ id: 'icewall', readyAt: 2, mana: spellMana(s, 'icewall') });
   const king = camp.boss ? groups.find((g) => g.key === 'king') : undefined;
   const thugs = camp.units.find((u) => u.type === 'thug')?.count ?? 4;
   return {
-    campId: camp.id, t: 0, groups, abilities, until: {}, trait: camp.trait, used: 0, result: null, fx: [], rnd,
+    campId: camp.id, t: 0, groups, abilities, mana: Math.floor(s.resources.mana), manaUsed: 0, until: {}, trait: camp.trait, used: 0, result: null, fx: [], rnd,
     archersAtStart: f.join.archer ? s.army.archer.count : 0, cdFactor,
     morale: [MORALE[0] + rnd() * (MORALE[1] - MORALE[0]), MORALE[0] + rnd() * (MORALE[1] - MORALE[0])],
     maxT: camp.boss ? BOSS_MAX : BATTLE_MAX,
@@ -132,7 +147,7 @@ export function createBattle(s: GameState, camp: Camp, f: Formation = s.formatio
 }
 
 function pickTarget(b: Battle, g: BGroup): BGroup | null {
-  const foes = b.groups.filter((o) => o.side !== g.side && alive(o));
+  const foes = b.groups.filter((o) => o.side !== g.side && alive(o) && o.kind !== 'tower');
   if (!foes.length) return null;
   const front = foes.filter((o) => o.row === 'front');
   // Nahkämpfer erreichen die hintere Reihe erst, wenn die vordere gefallen ist; Reiter und Fernkämpfer überall.
@@ -151,6 +166,7 @@ export function abilityReady(b: Battle, id: AbilityId): boolean {
   if (!a || b.result) return false;
   const hero = ABILITIES[id].hero;
   if (hero && !b.groups.some((g) => g.key === hero && alive(g))) return false;
+  if (a.mana && b.mana - b.manaUsed < a.mana) return false;
   return b.t >= a.readyAt;
 }
 
@@ -160,6 +176,28 @@ export function useAbility(b: Battle, id: AbilityId): boolean {
   const def = ABILITIES[id];
   a.readyAt = b.t + def.cd * b.cdFactor;
   b.used++;
+  b.manaUsed += a.mana ?? 0;
+  const foesAlive = () => b.groups.filter((g) => g.side === 1 && alive(g));
+  if (id === 'fireball') {
+    const tgt = foesAlive().sort((x, y) => y.pool - x.pool)[0];
+    if (tgt) {
+      tgt.pool = Math.max(0, tgt.pool - (tgt.big ? tgt.maxPool * FIREBALL_BIG : tgt.pool * FIREBALL));
+      tgt.hitAt = b.t;
+      b.fx.push({ kind: 'fire', from: -1, to: tgt.id, at: b.t });
+    }
+    return true;
+  }
+  if (id === 'cleave') {
+    const ger = b.groups.find((g) => g.key === 'gerold')!;
+    const front = foesAlive().filter((g) => g.row === 'front');
+    for (const g of front) {
+      g.pool = Math.max(0, g.pool - ger.atk * CLEAVE);
+      g.hitAt = b.t;
+      b.fx.push({ kind: 'cleave', from: ger.id, to: g.id, at: b.t });
+    }
+    return true;
+  }
+  if (id === 'icewall') for (const g of foesAlive()) b.fx.push({ kind: 'ice', from: -1, to: g.id, at: b.t });
   if (id === 'volley') {
     const mira = b.groups.find((g) => g.key === 'mira')!;
     const dmg = (25 + 1.5 * b.archersAtStart) * (mira.atk / HEROES.mira.atk) * 1.5;
@@ -230,6 +268,7 @@ export function battleTick(b: Battle) {
     }
     if (g.side === 0 && g.ranged && b.boss && b.t < b.boss.smokeUntil) d *= SMOKE;
     if (tgt.side === 0 && active(b, 'shieldwall')) d *= SHIELD;
+    if (g.side === 1 && active(b, 'icewall')) d *= ICEWALL;
     if (tgt.side === 1 && b.trait === 'palisade' && g.cls !== 'siege') d *= 0.75;
     dmg.set(tgt, (dmg.get(tgt) ?? 0) + d);
     if (g.ranged && b.t - g.shotAt > 1.1) {
@@ -243,7 +282,7 @@ export function battleTick(b: Battle) {
   }
   b.t += BATTLE_DT;
   if (b.fx.length > 80) b.fx.splice(0, b.fx.length - 80);
-  const own = b.groups.filter((g) => g.side === 0);
+  const own = b.groups.filter((g) => g.side === 0 && g.kind !== 'tower');
   const foe = b.groups.filter((g) => g.side === 1);
   if (!foe.some(alive)) b.result = 'win';
   else if (!own.some(alive)) b.result = 'loss';
@@ -252,7 +291,7 @@ export function battleTick(b: Battle) {
 
 /** Verbliebener Anteil einer Seite (0..1). */
 export function sideShare(b: Battle, side: 0 | 1): number {
-  const gs = b.groups.filter((g) => g.side === side);
+  const gs = b.groups.filter((g) => g.side === side && g.kind !== 'tower');
   const max = gs.reduce((a, g) => a + g.maxPool, 0);
   return max ? gs.reduce((a, g) => a + g.pool, 0) / max : 0;
 }
@@ -290,6 +329,10 @@ export interface BattleResult {
   blessing: boolean;
   ended: EndReason | null;
   boss: boolean;
+  /** Feldherr: das Gebiet des Lagers gehört jetzt zum Reich. */
+  conquered: number | null;
+  /** Für Zauber verbrauchtes Mana. */
+  mana: number;
 }
 
 export function lootFor(camp: Camp): Cost {
@@ -322,8 +365,12 @@ export function finishBattle(s: GameState, b: Battle): BattleResult {
   const win = b.result === 'win';
   const res: BattleResult = {
     win, loot: {}, stolen: {}, lost: {}, killed: {}, item: null, heroUps: [], livesLost: 0, seconds: Math.round(b.t),
-    blessing: false, ended: null, boss: !!camp.boss,
+    blessing: false, ended: null, boss: !!camp.boss, conquered: null, mana: Math.min(b.manaUsed, Math.floor(s.resources.mana)),
   };
+  if (res.mana > 0) {
+    s.resources.mana -= res.mana;
+    gainMastery(s, 'mage', res.mana / 3);
+  }
   const xpMul = 1 + armyPct(s, 'xp');
   const heroMul = xpMul * factor(s, 'heroXp');
   for (const g of b.groups) {
@@ -335,6 +382,8 @@ export function finishBattle(s: GameState, b: Battle): BattleResult {
       t.xp = t.count > 0 ? (t.xp * (t.count - dead)) / t.count : 0;
       t.count -= dead;
       t.xp += left * (win ? 1 : 0.4) * xpMul;
+    } else if (g.kind === 'tower') {
+      continue;
     } else if (g.kind === 'hero') {
       const h = s.heroes.find((x) => x.id === g.key)!;
       const lvl = h.level;
@@ -360,6 +409,14 @@ export function finishBattle(s: GameState, b: Battle): BattleResult {
     if (rnd() < 0.25 + 0.05 * Math.min(3, b.used)) res.item = makeItem(s, rnd);
     s.camps = s.camps.filter((c) => c.id !== camp.id);
     s.stats.battlesWon++;
+    gainMastery(s, 'general', 12 + campPower(camp) / 15);
+    // Feldherr: Wer ein Lager besiegt, erobert sein Gebiet.
+    if (hasPerk(s, 'general', 1) && !camp.boss && landBuyable(s, camp.block) === null && !s.cursed.includes(camp.block)) {
+      s.owned.push(camp.block);
+      s.stats.landBought++;
+      res.conquered = camp.block;
+      gainMastery(s, 'general', 20);
+    }
     if (s.threat.nextAt < s.simTime) s.threat.nextAt = s.simTime + 1800;
     if (camp.boss) {
       endDynasty(s, 'victory');

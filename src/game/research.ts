@@ -1,6 +1,6 @@
-import type { BuildingType, Cost } from './types';
+import type { BuildingType, Cost, Path, UnitType } from './types';
 
-export type Branch = 'economy' | 'building' | 'military';
+export type Branch = 'economy' | 'building' | 'military' | 'trade' | 'magic';
 
 export type Effect =
   | { kind: 'prod'; types: BuildingType[]; pct: number }
@@ -26,7 +26,14 @@ export type Effect =
   | { kind: 'lives'; n: number }
   /** Glück bei Segen: seltene und legendäre kommen öfter. */
   | { kind: 'bless'; pct: number }
-  | { kind: 'unlock'; unit: 'sword' };
+  | { kind: 'unlock'; unit: UnitType }
+  /* Etappe 5: Spielwege */
+  /** Bessere Preise am Markt und mehr Erlös für Karawanen. */
+  | { kind: 'trade'; pct: number }
+  /** Zauber kosten weniger Mana. */
+  | { kind: 'spell'; pct: number }
+  /** Meisterschaft eines Wegs wächst schneller. */
+  | { kind: 'mastery'; path: Path; pct: number };
 
 export interface ResearchDef {
   id: string;
@@ -65,7 +72,20 @@ export const RESEARCH: ResearchDef[] = [
   { id: 'tactics', branch: 'military', cost: { gold: 800, bread: 200 }, time: 60 * MIN, requires: 'shields', effect: { kind: 'army', stat: 'cooldown', pct: 20 } },
   { id: 'veterans', branch: 'military', cost: { gold: 1200, bread: 300 }, time: 90 * MIN, requires: 'camp', effect: { kind: 'army', stat: 'xp', pct: 50 } },
   { id: 'steel', branch: 'military', cost: { iron: 200, gold: 1500 }, time: 120 * MIN, requires: 'tactics', effect: { kind: 'army', stat: 'atk', pct: 15 } },
+
+  { id: 'coinage', branch: 'trade', cost: { gold: 300, stone: 150 }, time: 15 * MIN, effect: { kind: 'gold', pct: 10 } },
+  { id: 'scales', branch: 'trade', cost: { gold: 600, wood: 300 }, time: 30 * MIN, requires: 'coinage', effect: { kind: 'trade', pct: 10 } },
+  { id: 'ledger', branch: 'trade', cost: { gold: 900, bread: 200 }, time: 60 * MIN, requires: 'scales', effect: { kind: 'storage', pct: 15 } },
+  { id: 'charter', branch: 'trade', cost: { gold: 1800, iron: 100 }, time: 120 * MIN, requires: 'ledger', effect: { kind: 'trade', pct: 15 } },
+
+  { id: 'runes', branch: 'magic', cost: { mana: 60, gold: 300 }, time: 15 * MIN, effect: { kind: 'prod', types: ['magetower'], pct: 20 } },
+  { id: 'focus', branch: 'magic', cost: { mana: 120, gold: 500 }, time: 30 * MIN, requires: 'runes', effect: { kind: 'spell', pct: 20 } },
+  { id: 'wards', branch: 'magic', cost: { mana: 200, stone: 600, gold: 700 }, time: 60 * MIN, requires: 'focus', effect: { kind: 'army', stat: 'hp', pct: 10 } },
+  { id: 'arcana', branch: 'magic', cost: { mana: 400, gold: 1500 }, time: 120 * MIN, requires: 'wards', effect: { kind: 'prod', types: ['magetower'], pct: 30 } },
 ];
+
+/** Welcher Weg durch Forschung eines Zweigs Meisterschaft gewinnt. */
+export const BRANCH_PATH: Record<Branch, Path> = { economy: 'builder', building: 'builder', military: 'general', trade: 'merchant', magic: 'mage' };
 
 export const researchById = (id: string) => RESEARCH.find((r) => r.id === id)!;
 
