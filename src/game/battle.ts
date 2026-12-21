@@ -3,6 +3,7 @@
  * Aktiv lassen sich Fähigkeiten auslösen. Dieselbe Logik läuft in der Kampfansicht, bei
  * „Sofort auflösen“, in den Tests und im Zeitraffer.
  */
+import { findArtifact } from './adventure';
 import {
   ABILITIES, ENEMIES, HEROES, INJURY_TIME, UNITS, armyPct, campPower, counter, giveHeroXp, heroReady, heroStats, makeItem, spellMana,
   BOSS_TYPES, isUndead, towerGuards, towerStats, unitStats,
@@ -399,7 +400,12 @@ export interface BattleResult {
   conquered: number | null;
   /** Für Zauber verbrauchtes Mana. */
   mana: number;
+  /** Gefundenes Artefakt (Etappe 6). */
+  artifact?: string | null;
 }
+
+/** Chance auf ein Artefakt nach einem Sieg über ein normales Lager. */
+export const ARTIFACT_DROP = 0.06;
 
 export function lootFor(camp: Camp): Cost {
   const p = campPower(camp);
@@ -475,6 +481,7 @@ export function finishBattle(s: GameState, b: Battle): BattleResult {
     res.loot = giveCapped(s, loot);
     const rnd = mulberry32(hash(s.seed, camp.id, 555));
     if (rnd() < 0.25 + 0.05 * Math.min(3, b.used)) res.item = makeItem(s, rnd);
+    if (camp.boss || rnd() < ARTIFACT_DROP) res.artifact = findArtifact(s, rnd);
     s.camps = s.camps.filter((c) => c.id !== camp.id);
     s.stats.battlesWon++;
     gainMastery(s, 'general', 12 + campPower(camp) / 15);

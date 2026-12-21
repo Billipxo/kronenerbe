@@ -169,6 +169,7 @@ async function main() {
     if (ev.camp) msgs.push(T.away.camp);
     if (ev.hero) msgs.push(T.away.hero(T.heroes[ev.hero as 'konrad'].name));
     if (ev.event) msgs.push(T.dyn.eventNew(T.dyn.events[ev.event]?.title ?? ''));
+    if (ev.journeys) msgs.push(T.adv.back(ev.journeys));
     if (ev.caravanGold) msgs.push(T.ways.caravan.back(Math.round(ev.caravanGold)));
     if (ev.boss) {
       r.sync(state);

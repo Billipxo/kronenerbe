@@ -1,7 +1,7 @@
 import { generateWorld, START_OFFSET, startBlocks, WORLD_SIZE } from '../game/land';
 import { defaultFormation, FIRST_CAMP_AT } from '../game/military';
 import { EMPIRE_V3_INSERT_AT, EMPIRE_V3_INSERTED, initialQuests } from '../game/quests';
-import { dynastyStart, militaryStart, newGame, pathStart, SAVE_VERSION } from '../game/sim';
+import { adventureStart, dynastyStart, militaryStart, newGame, pathStart, SAVE_VERSION } from '../game/sim';
 import { MASTERY_AT, pickCursed, TRADE_GOODS } from '../game/paths';
 import { BLOCKS } from '../game/land';
 import { founder, makeHeirs, newMeta } from '../game/dynasty';
@@ -10,6 +10,7 @@ import { eventById, FIRST_EVENT_AT } from '../game/events';
 import { emptyResources, ENEMY_TYPES, HERO_IDS, NEEDS, PATHS, RESOURCES, UNIT_TYPES } from '../game/types';
 import type { GameState, Heir, Meta } from '../game/types';
 import { BIOMES, FACTIONS } from '../game/world';
+import { artifactById, journeyById } from '../game/adventure';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type Migration = (old: any) => any;
@@ -64,7 +65,10 @@ export const MIGRATIONS: Record<number, Migration> = {
     return { ...s, ...start, meta: s.meta ? { ...s.meta, mastered: { builder: 0, general: 0, merchant: 0, mage: 0 } } : s.meta };
   },
   /** Etappe 6: Welt und Atmosphäre. Laufende Dynastien bleiben auf Wiese gegen Banditen. */
-  5: (s) => ({ ...s, world: { biome: 'meadow', faction: 'bandits' }, challenges: [] }),
+  5: (s) => ({
+    ...s, world: { biome: 'meadow', faction: 'bandits' }, challenges: [], ...adventureStart(),
+    meta: s.meta ? { ...s.meta, collection: [], achievements: [] } : s.meta,
+  }),
 };
 
 export class SaveError extends Error {}
@@ -152,8 +156,20 @@ function repairWorld(s: any) {
   return {
     world: { biome, faction } as GameState['world'],
     challenges: Array.isArray(s.challenges) ? s.challenges.filter((c: unknown) => typeof c === 'string') : [],
+    journeys: Array.isArray(s.journeys)
+      ? s.journeys.filter((j: any) => j && journeyById(j.dest) && (j.party === 'scout' || HERO_IDS.includes(j.party)) && Number.isFinite(j.endsAt))
+        .map((j: any) => ({ id: num(j.id), dest: j.dest, party: j.party, endsAt: j.endsAt, seed: num(j.seed) >>> 0, scale: Math.max(1, num(j.scale, 1)) }))
+      : [],
+    journeyCounter: Math.max(0, Math.floor(num(s.journeyCounter))),
+    finds: Array.isArray(s.finds) ? s.finds.filter((f: any) => f && typeof f.dest === 'string').slice(0, 6) : [],
+    artifacts: strings(s.artifacts).filter((a) => artifactById(a)),
+    maps: Math.max(0, Math.floor(num(s.maps))),
+    festNext: num(s.festNext),
+    tourney: { next: num(s.tourney?.next), wins: Math.max(0, Math.floor(num(s.tourney?.wins))), fame: Math.max(0, Math.floor(num(s.tourney?.fame))) },
   };
 }
+
+const strings = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string'))] : []);
 
 function repairPaths(s: any) {
   const blocks = (v: unknown) => (Array.isArray(v) ? v.filter((b) => Number.isInteger(b) && b >= 0 && b < BLOCKS * BLOCKS) : []);
@@ -196,6 +212,8 @@ function repairDynasty(s: any) {
     chronicle: Array.isArray(m.chronicle) ? m.chronicle.filter((c: any) => c && typeof c === 'object' && repairHeir(c.heir)) : [],
     bestiary,
     mastered: Object.fromEntries(PATHS.map((p) => [p, Math.max(0, Math.min(5, Math.floor(num(m.mastered?.[p]))))])) as Meta['mastered'],
+    collection: strings(m.collection).filter((a) => artifactById(a)),
+    achievements: strings(m.achievements),
   };
   const heir = repairHeir(s.heir);
   let heirChoices = Array.isArray(s.heirChoices) ? s.heirChoices.map(repairHeir).filter(Boolean) as Heir[] : [];

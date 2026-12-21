@@ -175,7 +175,7 @@ function heroPassive(s: GameState, u: UnitType, joining?: (k: ArmyKey) => boolea
   let p = 0;
   for (const h of s.heroes) {
     if (joining && !joining(h.id)) continue;
-    if (h.injuredUntil > s.simTime) continue;
+    if (!heroReady(s, h)) continue;
     const d = HEROES[h.id];
     if (d.passive.units.includes(u)) p += d.passive.pct;
   }
@@ -549,7 +549,8 @@ export function scoutLevel(s: GameState): number {
   return Math.max(0, ...s.buildings.filter((b) => b.type === 'scout').map((b) => b.level));
 }
 
-export const heroReady = (s: GameState, h: Hero) => h.injuredUntil <= s.simTime;
+/** Bereit: nicht verletzt und nicht auf Expedition. */
+export const heroReady = (s: GameState, h: Hero) => h.injuredUntil <= s.simTime && !(s.journeys ?? []).some((j) => j.party === h.id);
 
 /** Kampfkraft des Heers, das in den Kampf zieht. */
 export function armyPower(s: GameState, f: Formation = s.formation): number {

@@ -150,6 +150,7 @@ export class BattleView {
       if (this.b.used) parts.push(`<p class="muted small">${T.battle.activeBonus(Math.min(3, this.b.used) * 10)}</p>`);
       if (r.conquered !== null) parts.push(`<p class="good"><b>${T.battle.conquered}</b></p>`);
       if (r.item) parts.push(`<p><b>${T.battle.itemFound}</b> ${T.itemName(r.item)}</p>`);
+      if (r.artifact) parts.push(`<p class="good"><b>${T.adv.collection.found(T.adv.collection.names[r.artifact])}</b></p>`);
     } else {
       parts.push(`<p>${T.battle.lostInfo}</p>`);
       if (Object.keys(r.stolen).length) parts.push(`<h3>${T.battle.stolen}</h3><ul class="gains">${list(r.stolen, T.res)}</ul>`);

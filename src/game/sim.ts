@@ -17,6 +17,7 @@ import { emptyResources, NEEDS, RESOURCES } from './types';
 import type { Building, BuildingType, CitizenClass, Cost, GameState, Meta, Need, Path, Resource, ResourceMap, Tile } from './types';
 import { makeHeirs, maxLives, newMeta } from './dynasty';
 import { FIRST_EVENT_AT, updateEvents } from './events';
+import { updateJourneys } from './adventure';
 
 export const SAVE_VERSION = 6;
 /** Fester Takt der Simulation im laufenden Spiel (Sekunden). */
@@ -56,6 +57,15 @@ export function newGame(seed: number, now: number, meta: Meta = newMeta()): Game
     ...pathStart(seed, startBlocks()),
     world,
     challenges: [],
+    ...adventureStart(),
+  };
+}
+
+/** Startwerte für Expeditionen, Artefakte, Feste und Turniere (auch für die Migration). */
+export function adventureStart() {
+  return {
+    journeys: [], journeyCounter: 0, finds: [], artifacts: [], maps: 0, festNext: 0,
+    tourney: { next: 0, wins: 0, fame: 0 },
   };
 }
 
@@ -510,6 +520,7 @@ export function startResearch(s: GameState, id: string): ActionResult {
 /* ---------------- Land ---------------- */
 
 export function landCost(s: GameState): Cost {
+  if (s.maps > 0) return {};
   const c = landCostBase(s.owned.length - startBlocks().length);
   const off = effectPct(s, (e) => (e.kind === 'cost' && e.target === 'land' ? e.pct : 0)) / 100;
   return scaleCost(c, 1 - off);
@@ -533,7 +544,8 @@ export function landProblem(s: GameState, block: number): string | null {
 export function sendSettlers(s: GameState, block: number): ActionResult {
   const p = landProblem(s, block);
   if (p) return { ok: false, reason: p };
-  pay(s, landCost(s));
+  if (s.maps > 0) s.maps--;
+  else pay(s, landCost(s));
   s.expedition = { block, endsAt: s.simTime + landTime(s) };
   return { ok: true };
 }
@@ -596,6 +608,8 @@ export interface StepEvents {
   event?: string;
   /** Gold aus heimgekehrten Karawanen. */
   caravanGold?: number;
+  /** Heimgekehrte Expeditionen. */
+  journeys?: number;
 }
 
 /**
@@ -693,6 +707,7 @@ export function step(s: GameState, dt: number, offline = false, ev: StepEvents =
   }
   // Helden und Gegnerlager
   unlockHeroes(s, ev);
+  updateJourneys(s, ev);
   updateThreat(s, offline, ev);
   updateEvents(s, dt, offline, ev);
   if (s.buffs.length && s.buffs[0].until <= s.simTime) s.buffs = s.buffs.filter((b) => b.until > s.simTime);

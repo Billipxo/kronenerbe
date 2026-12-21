@@ -127,7 +127,7 @@ const DYN = {
   fameShort: 'Ruhm',
   fameParts: {
     settlement: 'Siedlungsstufe', castle: 'Burgstufe', citizens: 'Bürger', battles: 'Gewonnene Kämpfe', research: 'Forschung', boss: 'Endboss besiegt',
-    mastery: 'Meisterschaften', wonders: 'Wunderbauten',
+    mastery: 'Meisterschaften', wonders: 'Wunderbauten', tourney: 'Turniersiege',
   } as Record<string, string>,
   fameNow: 'Ruhm, wenn die Dynastie jetzt endet:',
   chooseHeir: 'Wähle deinen Erben',
@@ -363,7 +363,72 @@ const WORLD = {
   eternal: 'Herausforderung „Ewiger Winter“: Es bleibt immer Winter.',
 };
 
+const ADV = {
+  title: 'Abenteuer',
+  toolbar: 'Abenteuer',
+  tabs: { journeys: 'Expeditionen', fest: 'Feste', tourney: 'Turnier', collection: 'Sammlung' } as Record<string, string>,
+  journeyInfo: 'Schicke Kundschafter oder Helden in unerforschtes Land. Sie kommen auch zurück, wenn du nicht spielst. Helden bringen mehr mit, fehlen aber solange im Kampf.',
+  dest: {
+    grove: ['Nahes Wäldchen', 'Kurzer Ausflug. Holz und Fisch.'],
+    ruins: ['Alte Ruinen', 'Gold, Stein und vielleicht Ausrüstung.'],
+    peaks: ['Ferne Gipfel', 'Erz, Eisen und Gold. Manchmal ein Artefakt oder eine Karte.'],
+    unknown: ['Unbekanntes Land', 'Lange Reise mit reicher Beute, oft ein Artefakt und eine Karte zu neuem Land.'],
+  } as Record<string, [string, string]>,
+  party: 'Wer geht?',
+  scouts: 'Kundschafter',
+  send: 'Losschicken',
+  underway: (name: string, t: string) => `${name}: zurück in ${t}`,
+  noneUnderway: 'Gerade ist niemand unterwegs.',
+  finds: 'Letzte Funde',
+  findLine: 'Mitgebracht:',
+  map: 'eine Karte zu neuem Land',
+  maps: (n: number) => `Karten zu neuem Land: ${n} (das nächste Gebiet kostet nichts)`,
+  xp: (n: number) => `${n} Erfahrung`,
+  back: (n: number) => (n === 1 ? 'Eine Expedition ist zurück.' : `${n} Expeditionen sind zurück.`),
+  sent: 'Die Expedition ist aufgebrochen.',
+  problem: {
+    castle: 'Erst ab Burgstufe 2.', noScout: 'Baue zuerst einen Kundschafterposten.', busy: 'Alle Kundschafter sind unterwegs.',
+    away: 'Dieser Held ist schon unterwegs.', injured: 'Dieser Held ist verletzt.', money: 'Dafür reicht es noch nicht.', wait: 'Noch nicht bereit.',
+    active: 'Es läuft schon ein Fest.', unknown: '',
+  } as Record<string, string>,
+  fest: {
+    info: 'Ein Fest kostet Nahrung und Gold. Drei Stunden lang sind die Bürger zufriedener und arbeiten besser. Welches Fest es gibt, hängt von der Jahreszeit ab.',
+    names: { mayfest: 'Maifest', solstice: 'Sonnwendfeier', harvestfest: 'Erntedank', wintermarket: 'Wintermarkt' } as Record<string, string>,
+    hold: 'Fest feiern',
+    running: (t: string) => `Das Fest läuft noch ${t}.`,
+    next: (t: string) => `Das nächste Fest ist in ${t} möglich.`,
+    started: 'Das Fest beginnt!',
+  },
+  tourney: {
+    info: 'Beim Lanzenstechen reitet dein Held drei Mal an. Tippe, wenn der Zeiger in der Mitte ist. Ein Turnier bringt Erfahrung und Gold, ein Sieg auch etwas Ruhm.',
+    hero: 'Welcher Held reitet?',
+    start: 'Turnier beginnen',
+    next: (t: string) => `Das nächste Turnier ist in ${t}.`,
+    wins: (n: number, f: number) => `Turniersiege: ${n} · Ruhm daraus: ${f}`,
+    tap: 'Jetzt tippen!',
+    round: (i: number, n: number) => `Anritt ${i} von ${n}`,
+    hit: ['Daneben!', 'Getroffen!', 'Volltreffer!'],
+    result: (score: number) => `${score} von 6 Punkten`,
+    won: 'Gewonnen!',
+    lost: 'Knapp verloren.',
+    reward: (xp: number, gold: number, fame: number) => `${xp} Erfahrung · ${gold} Gold${fame ? ` · ${fame} Ruhm` : ''}`,
+  },
+  collection: {
+    info: 'Jedes gefundene Artefakt bleibt für immer in der Sammlung. Ein vollständiger Satz gibt einen kleinen Bonus für alle künftigen Dynastien.',
+    thisRun: 'Wirkt in dieser Dynastie',
+    unknown: '???',
+    setDone: 'Satz vollständig',
+    sets: { royal: 'Königsschatz', war: 'Kriegsrelikte', nature: 'Gaben der Natur', arcane: 'Arkane Funde' } as Record<string, string>,
+    names: {
+      crown: 'Krone der Ahnen', scepter: 'Goldenes Zepter', seal: 'Siegelring', fang: 'Drachenzahn', shield: 'Ahnenschild', horn: 'Kriegshorn',
+      sickle: 'Goldene Sichel', amber: 'Bernsteinfisch', acorn: 'Ewige Eichel', moonstone: 'Mondstein', starmap: 'Sternenkarte', rune: 'Runenstein',
+    } as Record<string, string>,
+    found: (name: string) => `Artefakt gefunden: ${name}!`,
+  },
+};
+
 export const T = {
+  adv: ADV,
   world: WORLD,
   title: 'Kronenerbe',
   res: {

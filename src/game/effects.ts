@@ -2,6 +2,7 @@
  * Alle dauerhaften und zeitweisen Wirkungen an einer Stelle: Forschung, Eigenschaften des Herrschers,
  * Segen, Vermächtnis, Ereignisse, Meisterschaft und Wunderbauten.
  */
+import { artifactEffects } from './adventure';
 import { blessingById, legacyEffects, traitById } from './dynastyData';
 import { pathEffects } from './paths';
 import { worldEffects } from './world';
@@ -20,7 +21,7 @@ function effectKey(s: GameState): string {
   let legacy = 0;
   for (const v of Object.values(s.meta?.legacy ?? {})) legacy = legacy * 7 + v;
   return [
-    s.simTime, s.research.done.length, s.blessings?.length, s.buffs?.length, s.heir?.traits.join(), s.buildings.length, s.stats.upgrades,
+    s.simTime, s.research.done.length, s.blessings?.length, s.buffs?.length, s.artifacts?.length, s.meta?.collection?.length, s.heir?.traits.join(), s.buildings.length, s.stats.upgrades,
     m ? `${m.builder},${m.general},${m.merchant},${m.mage}` : '', legacy, s.meta?.dynasty,
   ].join('|');
 }
@@ -49,6 +50,7 @@ function collectEffects(s: GameState): Effect[] {
   for (const b of s.buffs ?? []) if (b.until > s.simTime) out.push(b.effect);
   out.push(...pathEffects(s));
   out.push(...worldEffects(s));
+  out.push(...artifactEffects(s));
   return out;
 }
 

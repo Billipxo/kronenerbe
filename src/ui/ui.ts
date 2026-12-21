@@ -1,3 +1,6 @@
+import { advAction, advHtml } from './adventureUi';
+import type { AdvSel, AdvTab } from './adventureUi';
+import { TourneyView } from './tourneyView';
 import { biomeOf, isNight, seasonInfo, weatherAt } from '../game/world';
 import { maxLives } from '../game/dynasty';
 import { BUILD_MENU, BUILDINGS } from '../game/buildings';
@@ -102,6 +105,7 @@ export class Ui {
       else if (t === 'advisors') this.openAdvisors();
       else if (t === 'army') this.openArmy();
       else if (t === 'dynasty') this.openDynasty();
+      else if (t === 'adventure') this.openAdventure();
     });
   }
 
@@ -275,6 +279,8 @@ export class Ui {
     if (hasAdvisor(s, 'builder') || hasAdvisor(s, 'scribe')) items.push(btn('advisors', resIcon('advisor'), T.toolbar.advisors));
     if (s.camps.length || totalSoldiers(s) > 0 || s.buildings.some((b) => BUILDINGS[b.type].trains) || s.stats.battlesWon + s.stats.battlesLost > 0)
       items.push(btn('army', resIcon('sword'), T.toolbar.army));
+    if (s.heir) items.push(btn('adventure', resIcon('compass'), T.adv.toolbar, !!s.finds.length && s.finds !== this.seenFinds));
+    this.toolEl.classList.toggle('many', items.length > 6);
     const html = items.join('');
     if (html !== this.toolEl.dataset.h) {
       this.toolEl.innerHTML = html;
@@ -290,6 +296,7 @@ export class Ui {
       const left = s.research.current.endsAt - s.simTime;
       parts.push(`${img(resIcon('book'))} ${T.research.names[s.research.current.id]}: ${duration(left)}`);
     }
+    for (const j of s.journeys) parts.push(`${img(resIcon('compass'))} ${T.adv.underway(j.party === 'scout' ? T.adv.scouts : T.heroes[j.party].name, duration(j.endsAt - s.simTime))}`);
     if (s.expedition) parts.push(`${img(resIcon('citizens'))} ${T.land.underway(duration(s.expedition.endsAt - s.simTime))}`);
     for (const c of s.caravans) parts.push(`${img(resIcon('coin'))} ${T.ways.caravan.underway(T.ways.caravan.routes[c.route], duration(c.endsAt - s.simTime))}`);
     if (s.camps.length) parts.push(`<span class="bad">${img(resIcon('camp'))} ${T.camp.brake(Math.round(brake(s) * 100))}</span>`);
@@ -665,6 +672,10 @@ export class Ui {
     (el as unknown as { _t: number })._t = window.setTimeout(() => el.classList.remove('show'), 2600);
   }
 
+  closeModals() {
+    $('#modal-root').innerHTML = '';
+  }
+
   modal(html: string, onOpen?: (root: HTMLElement, close: () => void) => void, locked = false) {
     const root = $('#modal-root');
     const wrap = document.createElement('div');
@@ -720,6 +731,7 @@ export class Ui {
     if (rep.questsReady) extra.push(T.away.quests);
     if (rep.trained) extra.push(T.away.trained(rep.trained));
     if (rep.hero) extra.push(T.away.hero(T.heroes[rep.hero as HeroId].name));
+    if (rep.journeys) extra.push(T.adv.back(rep.journeys));
     if (rep.camp) extra.push(T.away.camp);
     const capped = rep.awaySeconds > rep.simulatedSeconds ? `<p class="muted">${T.away.capped(duration(rep.simulatedSeconds))}</p>` : '';
     this.modal(`<h2>${T.away.title}</h2><p>${T.away.time(duration(rep.awaySeconds))}</p>
@@ -890,6 +902,31 @@ export class Ui {
         const i = Number(el.dataset.i), pr = s.advisors.builder.priority;
         [pr[i - 1], pr[i]] = [pr[i], pr[i - 1]];
       }
+      this.act.changed();
+    });
+  }
+
+  private advSel: AdvSel = { tab: 'journeys', party: null, hero: null };
+  /** Funde, die schon angesehen wurden (für das Ausrufezeichen). */
+  private seenFinds: unknown = null;
+
+  openAdventure(tab?: AdvTab) {
+    if (tab) this.advSel.tab = tab;
+    this.seenFinds = this.s.finds;
+    this.liveModal(T.adv.title, () => advHtml(this.s, this.advSel), (el) => {
+      const msg = advAction(this.s, el, this.advSel);
+      if (msg === 'tourney') {
+        const hero = this.advSel.hero;
+        if (!hero) return;
+        this.closeModals();
+        new TourneyView(this.s, hero, (r) => {
+          this.act.changed();
+          this.render(true);
+          if (r) this.openAdventure('tourney');
+        });
+        return;
+      }
+      if (msg) this.toast(msg);
       this.act.changed();
     });
   }

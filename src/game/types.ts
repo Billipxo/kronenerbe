@@ -1,4 +1,5 @@
 import type { Effect } from './research';
+import type { Find, Journey } from './adventure';
 import type { Biome, Faction } from './world';
 
 export const RESOURCES = ['wood', 'stone', 'wheat', 'fish', 'flour', 'bread', 'ore', 'iron', 'weapons', 'armor', 'gold', 'mana'] as const;
@@ -207,6 +208,17 @@ export interface GameState {
   world: { biome: Biome; faction: Faction };
   /** Gewählte Herausforderungen (IDs); nur vor der Erbenwahl änderbar. */
   challenges: string[];
+  /** Expeditionen unterwegs und die letzten Funde. */
+  journeys: Journey[];
+  journeyCounter: number;
+  finds: Find[];
+  /** Artefakte dieses Runs. */
+  artifacts: string[];
+  /** Karten zu neuem Land: das nächste Gebiet kostet nichts. */
+  maps: number;
+  /** Frühester Beginn des nächsten Fests. */
+  festNext: number;
+  tourney: { next: number; wins: number; fame: number };
 }
 
 export interface Caravan {
@@ -290,6 +302,10 @@ export interface Meta {
   /** Beste erreichte Meisterschaftsstufe je Weg über alle Dynastien (schaltet Vermächtnis frei). */
   mastered: Record<Path, number>;
   bestiary: Partial<Record<EnemyType, { seen: number; defeated: number }>>;
+  /** Je gefundenes Artefakt, über alle Dynastien (Etappe 6). */
+  collection: string[];
+  /** Erreichte Erfolge (Etappe 6). */
+  achievements: string[];
 }
 
 export function emptyResources(): ResourceMap {

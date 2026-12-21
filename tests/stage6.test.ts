@@ -4,7 +4,7 @@ import { chooseHeir, newMeta } from '../src/game/dynasty';
 import { generateWorld } from '../src/game/land';
 import { BOSS_TYPES, campPower, ENEMIES, FACTION_UNITS, spawnBoss, spawnCamp } from '../src/game/military';
 import { caravanProblem, sendCaravan } from '../src/game/paths';
-import { cap, foodDemand, heatDemand, newGame, outputRate, step } from '../src/game/sim';
+import { cap, foodDemand, heatDemand, landCost, newGame, outputRate, step } from '../src/game/sim';
 import type { BuildingType, Camp, GameState } from '../src/game/types';
 import {
   BIOMES, darkness, DAY_LEN, FACTIONS, isNight, pickBiome, pickFaction, SEASON_LEN, seasonAt, weatherAt, WEATHER_SLOT, worldClock,
@@ -12,6 +12,13 @@ import {
 import type { Biome, Faction } from '../src/game/world';
 import { migrate } from '../src/save/migrate';
 import { updateEvents } from '../src/game/events';
+import {
+  artifactEffects, completeSets, FEST_GAP, FEST_TIME, festivalNow, festProblem, findArtifact, finishTourney, holdFestival, journeyProblem,
+  lanceScore, startJourney, TOURNEY_FAME_MAX, tourneyProblem,
+} from '../src/game/adventure';
+import { heroReady } from '../src/game/military';
+import { sumPct } from '../src/game/effects';
+import { fameParts } from '../src/game/dynasty';
 import { SAVE_VERSION } from '../src/game/sim';
 
 beforeEach(() => {
@@ -272,5 +279,106 @@ describe('Jahreszeiten-Ereignisse', () => {
     };
     expect(count('autumn')).toBeGreaterThan(5);
     expect(count('summer')).toBe(0);
+  });
+});
+
+describe('Expeditionen, Artefakte, Feste, Turniere', () => {
+  it('Kundschafter brauchen einen Posten; Expedition kommt offline zurück und bringt etwas mit', () => {
+    const s = started();
+    fill(s, 200);
+    expect(journeyProblem(s, 'grove', 'scout')).toBe('noScout');
+    place(s, 'scout', 0, 0);
+    expect(journeyProblem(s, 'grove', 'scout')).toBeNull();
+    const wood = s.resources.wood;
+    expect(startJourney(s, 'grove', 'scout')).toBe(true);
+    expect(journeyProblem(s, 'grove', 'scout')).toBe('busy');
+    step(s, 14 * 60, true);
+    expect(s.journeys.length).toBe(1);
+    const ev: Record<string, number> = {};
+    step(s, 2 * 60, true, ev);
+    expect(s.journeys.length).toBe(0);
+    expect(ev.journeys).toBe(1);
+    expect(s.finds[0].dest).toBe('grove');
+    expect(s.resources.wood).toBeGreaterThan(wood);
+  });
+
+  it('ein Held auf Expedition kämpft nicht mit und bekommt Erfahrung', () => {
+    const s = started();
+    fill(s, 500);
+    const k = s.heroes[0];
+    expect(startJourney(s, 'ruins', k.id)).toBe(true);
+    expect(heroReady(s, k)).toBe(false);
+    expect(tourneyProblem(s, k.id)).toBe('away');
+    const xp = k.xp + k.level * 100;
+    step(s, 3601, true);
+    expect(heroReady(s, k)).toBe(true);
+    expect(k.xp + k.level * 100).toBeGreaterThan(xp);
+  });
+
+  it('Artefakte wirken im Run, bleiben in der Sammlung, ein voller Satz gibt dauerhaft einen Bonus', () => {
+    worldClock.on = false;
+    const s = started();
+    const rnd = () => 0.5;
+    const a = findArtifact(s, rnd)!;
+    expect(s.artifacts).toContain(a);
+    expect(s.meta.collection).toContain(a);
+    s.meta.collection = ['crown', 'scepter', 'seal'];
+    s.artifacts = [];
+    expect(completeSets(s.meta.collection)).toEqual(['royal']);
+    expect(artifactEffects(s)).toContainEqual({ kind: 'gold', pct: 5 });
+    const next = newGame(9, 0, s.meta);
+    expect(next.artifacts).toEqual([]);
+    expect(artifactEffects(next)).toContainEqual({ kind: 'gold', pct: 5 });
+  });
+
+  it('der Endboss lässt immer ein Artefakt fallen', () => {
+    const s = started(4);
+    s.settlement = 3;
+    s.army.spear.count = 300; s.army.archer.count = 300; s.army.sword.count = 200; s.army.rider.count = 100;
+    const boss = spawnBoss(s)!;
+    const b = createBattle(s, boss);
+    while (!b.result) battleTick(b);
+    const r = finishBattle(s, b);
+    if (r.win) expect(r.artifact).toBeTruthy();
+  });
+
+  it('Feste kosten Nahrung und Gold, wirken drei Stunden, das nächste erst nach acht', () => {
+    const s = started();
+    fill(s, 500);
+    s.simTime = timeWith(s, 'autumn');
+    expect(festivalNow(s).id).toBe('harvestfest');
+    const happy = sumPct(s, (e) => (e.kind === 'happy' ? e.pct : 0));
+    expect(holdFestival(s)).toBe(true);
+    expect(sumPct(s, (e) => (e.kind === 'happy' ? e.pct : 0))).toBe(happy + 10);
+    expect(festProblem(s)).toBe('active');
+    s.simTime += FEST_TIME + 1;
+    expect(sumPct(s, (e) => (e.kind === 'happy' ? e.pct : 0))).toBe(happy);
+    expect(festProblem(s)).toBe('wait');
+    s.simTime += FEST_GAP;
+    expect(festProblem(s)).toBeNull();
+  });
+
+  it('Turnier: Punkte je Stoß, Sieg ab 4, Ruhm gedeckelt, dann Pause', () => {
+    const s = started();
+    expect(lanceScore(0.02)).toBe(2);
+    expect(lanceScore(0.2)).toBe(1);
+    expect(lanceScore(0.6)).toBe(0);
+    const id = s.heroes[0].id;
+    const r = finishTourney(s, id, [2, 1, 2])!;
+    expect(r.win).toBe(true);
+    expect(r.fame).toBe(1);
+    expect(tourneyProblem(s, id)).toBe('wait');
+    expect(finishTourney(s, id, [2, 2, 2])).toBeNull();
+    s.tourney.fame = TOURNEY_FAME_MAX;
+    s.tourney.next = 0;
+    expect(finishTourney(s, id, [2, 2, 2])!.fame).toBe(0);
+    expect(finishTourney({ ...s, tourney: { ...s.tourney, next: 0 } }, id, [0, 1, 0])!.win).toBe(false);
+    expect(fameParts(s).find((p) => p.key === 'tourney')?.value).toBe(TOURNEY_FAME_MAX);
+  });
+
+  it('eine Karte macht das nächste Gebiet kostenlos', () => {
+    const s = started();
+    s.maps = 1;
+    expect(landCost(s)).toEqual({});
   });
 });

@@ -13,7 +13,7 @@ import { biomeOf, factionOf } from './world';
 import type { ChronicleEntry, DynastyEnd, EndReason, FamePart, GameState, Heir, Meta, Path, Resource } from './types';
 
 export function newMeta(): Meta {
-  return { dynasty: 1, fame: 0, fameTotal: 0, legacy: {}, chronicle: [], bestiary: {}, mastered: { builder: 0, general: 0, merchant: 0, mage: 0 } };
+  return { dynasty: 1, fame: 0, fameTotal: 0, legacy: {}, chronicle: [], bestiary: {}, mastered: { builder: 0, general: 0, merchant: 0, mage: 0 }, collection: [], achievements: [] };
 }
 
 export const legacyLevel = (m: Meta, id: string) => m.legacy[id] ?? 0;
@@ -153,6 +153,7 @@ export function fameParts(s: GameState, victory = false): FamePart[] {
     { key: 'research', value: s.research.done.length },
     { key: 'mastery', value: 4 * PATHS.reduce((a, p) => a + masteryLevel(s, p), 0) },
     { key: 'wonders', value: 10 * wonderStages(s) },
+    { key: 'tourney', value: s.tourney?.fame ?? 0 },
   ];
   if (victory) parts.push({ key: 'boss', value: FAME_BOSS });
   return parts.filter((p) => p.value > 0);

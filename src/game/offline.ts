@@ -33,6 +33,8 @@ export interface OfflineReport {
   camp: boolean;
   trained: number;
   hero?: string;
+  /** Heimgekehrte Expeditionen. */
+  journeys: number;
 }
 
 /**
@@ -48,7 +50,7 @@ export function catchUp(s: GameState, now: number, maxSeconds = maxOffline(s)): 
   const trained = s.stats.trained;
   const rep: OfflineReport = {
     awaySeconds: away, simulatedSeconds: total, gained: emptyResources(), hitCap: false,
-    research: [], land: 0, autoUpgrades: 0, autoClaims: 0, questsReady: false, camp: false, trained: 0,
+    research: [], land: 0, autoUpgrades: 0, autoClaims: 0, questsReady: false, camp: false, trained: 0, journeys: 0,
   };
   // Während einer Abwesenheit kommt höchstens ein neues Gegnerlager.
   s.threat.offlineSpawned = false;
@@ -65,6 +67,7 @@ export function catchUp(s: GameState, now: number, maxSeconds = maxOffline(s)): 
     if (ev.questsReady) rep.questsReady = true;
     if (ev.camp) rep.camp = true;
     if (ev.hero) rep.hero = ev.hero;
+    rep.journeys += ev.journeys ?? 0;
     left -= dt;
   }
   // Kam unterwegs ein Lager, folgt das nächste frühestens eine Stunde nach der Rückkehr.

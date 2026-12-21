@@ -16,7 +16,7 @@ function cached(key: string, draw: (p: Px) => void) {
 }
 
 export type IconName = Resource | 'citizens' | 'menu' | 'close' | 'food' | 'crate' | 'scroll' | 'crown' | 'book' | 'advisor' | 'smile' | 'clock' | 'up' | 'sword' | 'heart' | 'heartEmpty' | 'camp' | 'down' | 'hammer' | 'coin' | 'star'
-  | 'spring' | 'summer' | 'autumn' | 'winter' | 'sun' | 'moon' | 'rain' | 'fog' | 'storm' | 'snowfall' | 'clear';
+  | 'spring' | 'summer' | 'autumn' | 'winter' | 'sun' | 'moon' | 'rain' | 'fog' | 'storm' | 'snowfall' | 'clear' | 'compass' | 'gem';
 
 export function resIcon(r: IconName): string {
   return cached(r, (p) => {
@@ -196,6 +196,16 @@ export function resIcon(r: IconName): string {
         p.rect(1, 5, 11, 2, 's2');
         if (r === 'rain') for (const x of [2, 5, 8, 11]) p.line([x, 8], [x - 1, 11], 'w2');
         else p.poly([[7, 7], [4, 10], [6, 10], [4, 12], [9, 9], [7, 9], [9, 7]], 'y2');
+        break;
+      case 'compass':
+        p.blob(6, 6, 5, 5, (x, y) => (x + y > 13 ? 'y0' : 'y1'));
+        p.blob(6, 6, 3.6, 3.6, 'pl2');
+        p.poly([[6, 2], [7.4, 6], [4.6, 6]], 'r1');
+        p.poly([[6, 10], [7.4, 6], [4.6, 6]], 's1');
+        break;
+      case 'gem':
+        p.poly([[3, 2], [9, 2], [11, 5], [6, 11], [1, 5]], (x, y) => (y < 5 ? (x < 6 ? 'w3' : 'w2') : x < 6 ? 'w1' : 'w0'));
+        p.set(4, 3, 'foam');
         break;
       case 'fog':
         for (const y of [2, 5, 8, 11]) p.rect(y % 2 ? 1 : 0, y, 11, 1, y % 3 ? 's3' : 's2');
