@@ -6,10 +6,10 @@ import type { Col } from './palette';
 import { Px } from './pixel';
 
 export const FIG_W = 22;
-export const FIG_H = 24;
+export const FIG_H = 28;
 /** Fußpunkt in der Figur. */
 export const FIG_FX = 10;
-export const FIG_FY = 22;
+export const FIG_FY = 26;
 
 interface Body {
   tunic: Col; tunicDark: Col; legs: Col; skin?: Col; hair?: Col; helmet?: Col; cape?: Col; big?: boolean;
@@ -54,7 +54,7 @@ function horse(p: Px, x: number, y: number, col: Col, dark: Col, mane: Col, fram
 
 export type FigKind =
   | 'spear' | 'archer' | 'sword' | 'rider' | 'catapult'
-  | 'thug' | 'bowman' | 'raider' | 'captain'
+  | 'thug' | 'bowman' | 'raider' | 'captain' | 'king'
   | 'konrad' | 'mira' | 'alma';
 
 export function figure(kind: FigKind, frame: number): HTMLCanvasElement {
@@ -112,6 +112,21 @@ export function figure(kind: FigKind, frame: number): HTMLCanvasElement {
       if (frame) { p.line([x + 3, y - 12], [x + 10, y - 12], 't1'); p.rect(x + 9, y - 15, 3, 5, 's2'); }
       else { p.line([x + 5, y - 6], [x + 5, y - 20], 't1'); p.rect(x + 5, y - 21, 3, 5, 's2'); }
       break;
+    case 'king': {
+      // Räuberkönig: groß, mit Krone, rotem Umhang und Kettenkeule
+      human(p, { tunic: 'r0', tunicDark: 'outline', legs: 't0', hair: 'outline', cape: 'r1', big: true }, x - 2, y, frame);
+      p.rect(x - 3, y - 23, 6, 2, 'y1');
+      for (const dx of [-3, 0, 2]) p.rect(x + dx, y - 25, 1, 2, 'y1');
+      p.set(x - 1, y - 22, 'r1');
+      if (frame) {
+        p.line([x + 3, y - 12], [x + 8, y - 15], 's1');
+        p.blob(x + 10, y - 16, 2, 2, 's0');
+      } else {
+        p.line([x + 4, y - 8], [x + 6, y - 3], 's1');
+        p.blob(x + 7, y - 2, 2, 2, 's0');
+      }
+      break;
+    }
     case 'konrad':
       human(p, { tunic: 's2', tunicDark: 's1', legs: 's1', helmet: 's3', cape: 'b1' }, x, y, frame);
       p.rect(x - 4, y - 11, 3, 7, 'b1');

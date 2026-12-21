@@ -1,5 +1,214 @@
 /** Alle Spieltexte an einem Ort. */
-import type { BuildingType, CampTrait, CitizenClass, EnemyType, HeroId, Item, ItemSlot, Need, Resource, Terrain, UnitType } from '../game/types';
+import type { BuildingType, CampTrait, ChronicleEntry, CitizenClass, EndReason, EnemyType, Heir, HeroId, Item, ItemSlot, Need, Path, Resource, Terrain, UnitType } from '../game/types';
+import type { Effect } from '../game/research';
+
+/* ---------------- Etappe 4: Dynastien ---------------- */
+
+const sign = (n: number) => (n > 0 ? `+${n}` : `−${Math.abs(n)}`);
+const cheaper = (n: number) => (n > 0 ? `${n} % billiger` : `${Math.abs(n)} % teurer`);
+
+/** Eine Wirkung in einfachen Worten. */
+function effectText(e: Effect): string {
+  switch (e.kind) {
+    case 'prod': return `${e.types.map((t) => T.building[t]).join(' und ')} ${sign(e.pct)} %`;
+    case 'prodAll': return `Alle Betriebe ${sign(e.pct)} %`;
+    case 'gold': return `Steuern ${sign(e.pct)} %`;
+    case 'storage': return `Lager ${sign(e.pct)} %`;
+    case 'cost': return `${{ house: 'Häuser', upgrade: 'Ausbauten', land: 'Neues Land' }[e.target]} ${cheaper(e.pct)}`;
+    case 'settlers': return e.pct > 0 ? `Siedler ${e.pct} % schneller` : `Siedler ${Math.abs(e.pct)} % langsamer`;
+    case 'advisor': return e.id === 'builder' ? 'Baumeister von Anfang an' : 'Schreiber von Anfang an';
+    case 'army': return {
+      atk: `Truppen-Angriff ${sign(e.pct)} %`, hp: `Truppen-Leben ${sign(e.pct)} %`, train: `Ausbildung ${sign(e.pct)} % Tempo`,
+      capacity: `Kasernenplätze ${sign(e.pct)} %`, cooldown: e.pct > 0 ? `Fähigkeiten ${e.pct} % schneller bereit` : `Fähigkeiten ${Math.abs(e.pct)} % langsamer bereit`,
+      xp: `Erfahrung ${sign(e.pct)} %`,
+    }[e.stat];
+    case 'happy': return `Zufriedenheit ${sign(e.pct)} Punkte`;
+    case 'research': return e.pct > 0 ? `Forschung ${e.pct} % schneller` : `Forschung ${Math.abs(e.pct)} % langsamer`;
+    case 'loot': return `Beute ${sign(e.pct)} %`;
+    case 'enemy': return e.pct < 0 ? `Banditen ${Math.abs(e.pct)} % schwächer` : `Banditen ${e.pct} % stärker`;
+    case 'quest': return `Auftragsbelohnungen ${sign(e.pct)} %`;
+    case 'build': return `Neue Gebäude ${cheaper(e.pct)}`;
+    case 'heroXp': return `Helden-Erfahrung ${sign(e.pct)} %`;
+    case 'offline': return `Offline-Zeit +${e.hours} Stunden`;
+    case 'lives': return `Burg +${e.n} Leben`;
+    case 'bless': return `Seltene Segen ${sign(e.pct)} % häufiger`;
+    case 'unlock': return 'Schwertkämpfer schon im Dorf';
+  }
+}
+
+const DYN = {
+  effectText,
+  names: [
+    'Heinrich', 'Adelheid', 'Konstantin', 'Mathilde', 'Leopold', 'Kunigunde', 'Ulrich', 'Hildegard', 'Friedrich', 'Gisela', 'Otto', 'Irmgard',
+    'Albrecht', 'Elisabeth', 'Wilhelm', 'Richardis', 'Ludwig', 'Beatrix', 'Eberhard', 'Agnes', 'Rudolf', 'Sophia', 'Gottfried', 'Walburga',
+  ],
+  heirTraits: {
+    brave: ['Mutig', 'Mutige'], learned: ['Gelehrt', 'Gelehrte'], diligent: ['Fleißig', 'Fleißige'], greedy: ['Geizig', 'Geizige'],
+    beloved: ['Beliebt', 'Beliebte'], architect: ['Baukundig', 'Baukundige'], hunter: ['Fischerfreund', 'Fischerfreund'],
+    farmer: ['Bauernfreund', 'Bauernfreund'], forester: ['Waldkundig', 'Waldkundige'], mason: ['Steinkundig', 'Steinkundige'],
+    miner: ['Bergkundig', 'Bergkundige'], baker: ['Brotfreund', 'Brotfreund'], smith: ['Schmiedekundig', 'Schmiedekundige'],
+    careful: ['Vorsichtig', 'Vorsichtige'], fierce: ['Stürmisch', 'Stürmische'], drillmaster: ['Streng', 'Strenge'],
+    heroic: ['Heldenhaft', 'Heldenhafte'], tactician: ['Listig', 'Listige'], explorer: ['Entdecker', 'Entdecker', 'Entdeckerin'],
+    landhungry: ['Landgierig', 'Landgierige'], thrifty: ['Sparsam', 'Sparsame'], lavish: ['Prunkvoll', 'Prunkvolle'],
+    lucky: ['Glückskind', 'Glückskind'], feared: ['Gefürchtet', 'Gefürchtete'], warlike: ['Kriegerisch', 'Kriegerische'],
+    pious: ['Fromm', 'Fromme'], tough: ['Zäh', 'Zähe'], generous: ['Großzügig', 'Großzügige'], impatient: ['Ungeduldig', 'Ungeduldige'],
+    townsman: ['Städtisch', 'Städtische'], wise: ['Weise', 'Weise'], steadfast: ['Standhaft', 'Standhafte'], merchant: ['Händlerseele', 'Händlerseele'],
+    builder: ['Bauherr', 'Bauherr', 'Bauherrin'], cheerful: ['Fröhlich', 'Fröhliche'], veteran: ['Kampferprobt', 'Kampferprobte'],
+    golden: ['Golden', 'Goldene'], warlord: ['Kriegsherr', 'Kriegsherr', 'Kriegsherrin'], saintly: ['Heilig', 'Heilige'], mastermind: ['Schlau', 'Schlaue'],
+    patron: ['Gönnerhaft', 'Gönnerhafte'], pathfinder: ['Pfadfinder', 'Pfadfinder', 'Pfadfinderin'],
+  } as Record<string, string[]>,
+  paths: { builder: 'Baumeister', general: 'Feldherr', merchant: 'Händler', mage: 'Magier' } satisfies Record<Path, string>,
+  leaningInfo: 'Neigung zu einem Spielweg. Die Spielwege kommen mit der nächsten Etappe.',
+  heirName: (h: Heir) => {
+    const t = h.traits[0] && DYN.heirTraits[h.traits[0]];
+    const base = DYN.names[h.name] ?? '?';
+    if (!t) return base;
+    // „der/die Mutige“; Hauptwörter ohne Artikel („Heinrich Entdecker“ klingt falsch) bekommen „der/die“ nur bei Eigenschaftswörtern
+    const ep = (h.female && t[2]) || t[1];
+    return /e$/.test(ep) ? `${base} ${h.female ? 'die' : 'der'} ${ep}` : `${base}, ${ep}`;
+  },
+  blessings: {
+    timber: 'Segen der Wälder', stone: 'Segen der Berge', harvest: 'Segen der Ernte', nets: 'Segen der Netze', coins: 'Klingende Münzen',
+    blades: 'Scharfe Klingen', mail: 'Feste Kettenhemden', drums: 'Trommeln des Drills', candles: 'Lange Nächte', barns: 'Volle Scheunen',
+    sacks: 'Tiefe Beutel', maps: 'Gute Karten', boots: 'Schnelle Stiefel', tools: 'Gutes Werkzeug', bricks: 'Gebrannte Ziegel',
+    tales: 'Heldenlieder', music: 'Spielleute', seals: 'Königliches Siegel', horns: 'Signalhörner', gift: 'Geschenk des Himmels',
+    plenty: 'Überfluss', sharpen: 'Schleifstein', bulwark: 'Bollwerk', dread: 'Ruf des Schreckens', scholars: 'Gelehrtenrat',
+    treasury: 'Volle Schatzkammer', barracks: 'Große Quartiere', ovens: 'Heiße Öfen', veins: 'Reiche Adern', anvil: 'Singender Amboss',
+    vaults: 'Gewölbekeller', plunder: 'Plünderglück', warhorns: 'Kriegshörner', mentor: 'Weiser Lehrmeister',
+    phoenix: 'Phönix', golden: 'Goldene Hand', legion: 'Legion', hoard: 'Drachenhort', legends: 'Lebende Legenden', golden_age: 'Goldenes Zeitalter',
+  } as Record<string, string>,
+  blessingSpecial: {
+    life: 'Die Burg erhält ein Leben zurück.', gift: 'Sofort Holz, Stein, Gold und Fisch (15 % des Lagers).',
+    heroLevel: 'Alle Helden steigen eine Stufe auf.', heroLevels: 'Alle Helden steigen drei Stufen auf.', troops: '',
+  } as Record<string, string>,
+  rarity: ['Gewöhnlich', 'Selten', 'Legendär'],
+  chooseBlessing: 'Wähle einen Segen',
+  blessingInfo: 'Ein Segen gilt bis zum Ende der Dynastie.',
+  reroll: (n: number) => `Neu würfeln (noch ${n})`,
+  blessingTaken: (n: string) => `Segen erhalten: ${n}`,
+  blessingsTitle: 'Segen',
+  noBlessings: 'Noch keine Segen. Nach jedem gewonnenen Kampf darfst du einen wählen.',
+  legacy: {
+    wealth: ['Volle Truhen', 'Jede Dynastie startet mit 100 Holz, Stein, Gold und Fisch mehr je Stufe.'],
+    industry: ['Fleißiges Volk', 'Alle Betriebe +15 % je Stufe.'],
+    arms: ['Waffentradition', 'Truppen +5 % Angriff und Leben je Stufe.'],
+    scholars: ['Bibliothek', 'Forschung 10 % schneller je Stufe.'],
+    patience: ['Treue Verwalter', 'Offline-Zeit +6 Stunden je Stufe.'],
+    walls: ['Alte Mauern', 'Die Burg hat ein Leben mehr je Stufe.'],
+    steward: ['Erbverwalter', 'Der Baumeister ist von Anfang an da.'],
+    scribe: ['Erbschreiber', 'Der Schreiber ist von Anfang an da.'],
+    militia: ['Bürgerwehr', 'Jede Dynastie startet mit 5 Speerträgern mehr je Stufe.'],
+    swords: ['Schwertschule', 'Schwertkämpfer schon im Dorf.'],
+    heroes: ['Heldensagen', 'Helden starten eine Stufe höher je Stufe.'],
+    lineage: ['Stammbaum', 'Neue Eigenschaften für Erben (6 je Stufe).'],
+    court: ['Großer Hof', 'Vier statt drei Erben zur Wahl.'],
+    oracle: ['Orakel', 'Segen einmal mehr neu würfeln je Stufe.'],
+  } as Record<string, [string, string]>,
+  legacyTitle: 'Vermächtnis',
+  legacyInfo: 'Ruhm aus allen Dynastien kaufst du hier dauerhafte Boni. Sie gelten ab der nächsten Dynastie.',
+  legacyOnlyBetween: 'Ausgeben kannst du Ruhm zwischen zwei Dynastien.',
+  legacyLevel: (l: number, max: number) => `Stufe ${l} von ${max}`,
+  legacyBuy: (c: number) => `Kaufen: ${c} Ruhm`,
+  legacyMax: 'Voll ausgebaut',
+  legacyRequires: (n: string) => `Erst: ${n}`,
+  legacyBought: (n: string) => `Vermächtnis: ${n}`,
+  fame: (n: number) => `Ruhm: ${n}`,
+  fameShort: 'Ruhm',
+  fameParts: {
+    settlement: 'Siedlungsstufe', castle: 'Burgstufe', citizens: 'Bürger', battles: 'Gewonnene Kämpfe', research: 'Forschung', boss: 'Räuberkönig besiegt',
+  } as Record<string, string>,
+  fameNow: 'Ruhm, wenn die Dynastie jetzt endet:',
+  chooseHeir: 'Wähle deinen Erben',
+  chooseHeirInfo: 'Eine neue Dynastie beginnt. Jeder Erbe bringt zwei Eigenschaften mit, mit Vor- und Nachteil.',
+  firstHeirInfo: 'Willkommen in Kronenerbe! Wähle, wer dein Reich gründet. Jeder Erbe bringt zwei Eigenschaften mit, mit Vor- und Nachteil.',
+  choose: 'Diesen Erben wählen',
+  leaning: 'Neigung',
+  dynastyNo: (n: number) => `${n}. Dynastie`,
+  dynastyTitle: 'Dynastie',
+  ruler: 'Herrscher',
+  abdicate: 'Abdanken',
+  abdicateInfo: 'Wenn du abdankst, endet diese Dynastie. Du bekommst den Ruhm für deinen Fortschritt und beginnst neu mit einem Erben auf einer neuen Karte.',
+  abdicateConfirm: 'Wirklich abdanken?',
+  abdicateYes: 'Ja, abdanken',
+  endTitle: { fall: 'Die Burg ist gefallen', abdicate: 'Du hast abgedankt', victory: 'Sieg über den Räuberkönig!' } satisfies Record<EndReason, string>,
+  endInfo: {
+    fall: 'Die Banditen haben die letzte Kraft deiner Burg gebrochen. Doch dein Name lebt weiter.',
+    abdicate: 'Du übergibst die Krone. Deine Taten bleiben in der Chronik.',
+    victory: 'Das Land ist frei von Banditen. Lieder werden von dir erzählen.',
+  } satisfies Record<EndReason, string>,
+  endReasonShort: { fall: 'Burg gefallen', abdicate: 'Abgedankt', victory: 'Siegreich' } satisfies Record<EndReason, string>,
+  fameGained: (n: number) => `Ruhm erhalten: ${n}`,
+  toLegacy: 'Weiter zum Vermächtnis',
+  newDynasty: 'Neue Dynastie beginnen',
+  chronicle: 'Chronik',
+  chronicleEmpty: 'Noch keine Dynastie ist zu Ende gegangen.',
+  chronicleLine: (c: ChronicleEntry) => `${DYN.settlementName(c.settlement)}, Burgstufe ${c.castle}, ${c.citizens} Bürger, ${c.battlesWon} Siege`,
+  settlementName: (n: number) => ['', 'Dorf', 'Stadt', 'Königreich'][n] ?? '',
+  landscape: { meadow: 'Wiese und Wald' } as Record<string, string>,
+  seed: (n: number) => `Karte Nr. ${n}`,
+  played: (t: string) => `Gespielt: ${t}`,
+  bossAppears: 'Der Räuberkönig Grimmbart hat sein Lager an deiner Grenze aufgeschlagen! Besiegst du ihn, endet deine Dynastie siegreich.',
+  bossCamp: 'Lager des Räuberkönigs',
+  bossInfo: 'Der Endboss der Banditen. Er kämpft in drei Phasen und wartet, bis du angreifst. Ein Sieg beendet die Dynastie siegreich und bringt viel Ruhm.',
+  events: {
+    wizard: { title: 'Ein Wanderzauberer', text: 'Ein Zauberer bietet einen Trank an, der deine Leute flinker macht.', options: ['Trank kaufen', 'Ablehnen'] },
+    refugees: { title: 'Flüchtlinge', text: 'Flüchtlinge aus dem Grenzland bitten um Aufnahme.', options: ['Als Soldaten aufnehmen', 'Als Helfer aufnehmen', 'Weiterschicken'] },
+    ironTrader: { title: 'Ein Eisenhändler', text: 'Ein Händler mit schwer beladenem Karren macht Halt.', options: ['Eisen kaufen', 'Weiterziehen lassen'] },
+    storm: { title: 'Sturm!', text: 'Ein Sturm hat Dächer abgedeckt.', options: ['Sofort reparieren', 'Später reparieren'] },
+    feast: { title: 'Ein Fest?', text: 'Das Volk wünscht sich ein Fest.', options: ['Fest feiern', 'Lieber nicht'] },
+    knight: { title: 'Ein fahrender Ritter', text: 'Ein fahrender Ritter bietet an, deine Helden zu unterweisen.', options: ['Unterricht bezahlen', 'Er soll Rekruten ausbilden', 'Danke, nein'] },
+    treasureMap: { title: 'Eine Schatzkarte', text: 'Ein Bauer hat eine alte Karte gefunden.', options: ['Suchtrupp losschicken', 'Ignorieren'] },
+    harvest: { title: 'Reiche Ernte', text: 'Die Felder tragen mehr als gedacht.', options: ['Einlagern', 'Auf dem Markt verkaufen'] },
+    defector: { title: 'Ein Überläufer', text: 'Ein Bandit will die Seiten wechseln und Geheimnisse verraten.', options: ['Bezahlen', 'Davonjagen'] },
+    fire: { title: 'Feuer!', text: 'In einer Werkstatt ist Feuer ausgebrochen.', options: ['Mit Baustoff löschen', 'Brennen lassen'] },
+    monastery: { title: 'Das Kloster', text: 'Die Mönche bitten um eine Spende und versprechen ihren Segen.', options: ['Spenden', 'Ablehnen'] },
+    wolves: { title: 'Wölfe', text: 'Wölfe reißen Vieh an den Fischteichen.', options: ['Speerträger schicken', 'Abwarten'] },
+    inventor: { title: 'Ein Erfinder', text: 'Ein Tüftler will deinen Gelehrten helfen.', options: ['Werkstatt bezahlen', 'Ablehnen'] },
+    taxman: { title: 'Der Steuereintreiber', text: 'Der Eintreiber des Lehnsherrn verlangt eine Abgabe.', options: ['Zahlen', 'Verweigern'] },
+    actors: { title: 'Schauspieler', text: 'Eine Truppe Schauspieler möchte auftreten.', options: ['Auftritt bezahlen', 'Weiterschicken'] },
+    oreVein: { title: 'Eine Erzader', text: 'Bergleute haben eine Erzader entdeckt.', options: ['Stollen bauen', 'Liegen lassen'] },
+    mercenaries: { title: 'Söldner', text: 'Söldner bieten ihre Dienste an.', options: ['Anwerben', 'Ablehnen'] },
+    fishPlague: { title: 'Kranke Fische', text: 'In den Teichen treiben kranke Fische.', options: ['Brot verteilen und Teiche reinigen', 'Abwarten'] },
+    wanderSmith: { title: 'Ein Wanderschmied', text: 'Ein berühmter Schmied zieht durchs Land.', options: ['Ausrüstung schmieden lassen', 'Weiterziehen lassen'] },
+    envoy: { title: 'Ein Bote des Königs', text: 'Der Bote verlangt einen Tribut für den Ruhm deines Hauses.', options: ['Tribut zahlen', 'Ablehnen'] },
+    ruin: { title: 'Eine alte Ruine', text: 'Im Wald steht eine verfallene Burg. Vielleicht liegt dort noch Gold.', options: ['Erkunden', 'Meiden'] },
+    petition: { title: 'Eine Bittschrift', text: 'Die Bürger bitten um niedrigere Steuern.', options: ['Steuern senken', 'Ablehnen'] },
+    bear: { title: 'Gaukler mit Tanzbär', text: 'Gaukler mit einem Tanzbären ziehen durch die Gassen.', options: ['Belohnen', 'Vertreiben'] },
+    woodTrader: { title: 'Ein Tauschhändler', text: 'Ein Händler tauscht Holz gegen Stein und umgekehrt.', options: ['Stein gegen Holz', 'Holz gegen Stein', 'Kein Tausch'] },
+    talent: { title: 'Ein junges Talent', text: 'Ein junger Waffenmeister sucht eine Anstellung.', options: ['Anstellen', 'Ablehnen'] },
+  } as Record<string, { title: string; text: string; options: string[] }>,
+  eventPill: 'Ein Bote wartet',
+  eventNew: (t: string) => `Ereignis: ${t}`,
+  outcome: {
+    pay: 'Kostet:',
+    gain: 'Bringt:',
+    nothing: 'Nichts passiert.',
+    buff: (e: string, m: number) => `${e} für ${m} Minuten`,
+    troops: (n: number, u: string) => `${n} ${u}`,
+    lose: (n: number, u: string) => `${n} ${u} kehren nicht zurück`,
+    heroXp: (n: number) => `Helden +${n} Erfahrung`,
+    item: 'Ausrüstung für Helden',
+    blessing: 'Ein Segen zur Wahl',
+    weaken: (p: number) => `Ein Banditenlager verliert ${p} % seiner Leute`,
+    campSooner: 'Das nächste Banditenlager kommt früher',
+    fame: (n: number) => `+${n} Ruhm`,
+    chance: (p: number) => `Gelingt mit ${p} % Wahrscheinlichkeit.`,
+    success: 'Es hat geklappt!',
+    fail: 'Leider vergebens.',
+    done: 'Erledigt.',
+    noMoney: 'Dafür fehlen Rohstoffe.',
+    noTroops: 'Dafür fehlen Truppen.',
+  },
+  buffsTitle: 'Gerade wirksam',
+  hints: {
+    heir: 'Das ist dein Herrscher. Seine Eigenschaften wirken die ganze Dynastie über. Fällt die Burg, folgt ein neuer Erbe.',
+    blessing: 'Nach jedem Sieg wählst du einen Segen. Er gilt, bis die Dynastie endet.',
+    event: 'Ab und zu passiert etwas im Reich. Du entscheidest, wie du reagierst. Das kommt nur, wenn du spielst.',
+    dynasty: 'Unten bei „Haus“ siehst du deinen Herrscher, Segen, Ruhm und die Chronik.',
+  },
+  toolbar: 'Haus',
+  later: 'Später',
+};
 
 export const T = {
   title: 'Kronenerbe',
@@ -283,12 +492,13 @@ export const T = {
     rider: 'Erreichen auch die hintere Reihe. Stark gegen Bogenschützen und Katapulte.',
     catapult: 'Sehr stark gegen große Gegner. Schwach gegen Reiter.',
   } satisfies Record<UnitType, string>,
-  enemies: { thug: 'Raufbold', bowman: 'Banditenschütze', raider: 'Plünderreiter', captain: 'Bandenhauptmann' } satisfies Record<EnemyType, string>,
+  enemies: { thug: 'Raufbold', bowman: 'Banditenschütze', raider: 'Plünderreiter', captain: 'Bandenhauptmann', king: 'Räuberkönig Grimmbart' } satisfies Record<EnemyType, string>,
   enemyInfo: {
     thug: { strong: 'Nichts Besonderes, aber viele.', weak: 'Bogenschützen' },
     bowman: { strong: 'Gegen Fußtruppen.', weak: 'Reiter' },
     raider: { strong: 'Gegen Bogenschützen und Katapulte, erreicht die hintere Reihe.', weak: 'Speerträger' },
     captain: { strong: 'Groß, zäh und hart im Schlag.', weak: 'Katapulte' },
+    king: { strong: 'Kämpft in drei Phasen: ruft Verstärkung, schwingt seine Kette gegen die vordere Reihe und gerät zuletzt in Raserei.', weak: 'Katapulte und Schildwall' },
   } satisfies Record<EnemyType, { strong: string; weak: string }>,
   traits: {
     ambush: 'Hinterhalt: In den ersten 10 Sekunden schlagen die Banditen härter zu.',
@@ -314,7 +524,7 @@ export const T = {
   army: {
     title: 'Heer',
     tabs: { troops: 'Truppen', heroes: 'Helden', formation: 'Aufstellung', bestiary: 'Bestiarium' },
-    lives: (n: number) => `Burg-Leben: ${n} von 3`,
+    lives: (n: number, max: number) => `Burg-Leben: ${n} von ${max}`,
     livesInfo: 'Verlierst du einen Kampf, verliert die Burg ein Leben. Gebäude werden nie zerstört.',
     none: 'Noch keine Truppen. Baue eine Kaserne oder einen Schießstand.',
     capacity: (have: number, cap: number) => `${have} von ${cap} Plätzen`,
@@ -379,8 +589,12 @@ export const T = {
     loot: 'Beute',
     stolen: 'Die Banditen haben mitgenommen',
     lostInfo: 'Deine Truppen haben sich zurückgezogen. Das Lager ist aber geschwächt.',
-    lifeLost: (n: number) => `Die Burg hat ein Leben verloren. Noch ${n} von 3.`,
-    lastLife: 'Deine Burg hält mit letzter Kraft stand.',
+    lifeLost: (n: number, max: number) => `Die Burg hat ein Leben verloren. Noch ${n} von ${max}.`,
+    fell: 'Die Burg ist gefallen. Deine Dynastie endet.',
+    bossWon: 'Der Räuberkönig ist besiegt! Deine Dynastie endet siegreich.',
+    blessing: 'Ein Segen wartet auf dich.',
+    bossTitle: 'Kampf gegen den Räuberkönig',
+    banners: { summon: 'Der Räuberkönig ruft Verstärkung!', rage: 'Raserei! Rauch nimmt deinen Schützen die Sicht.', swing: 'Kettenschwung!' } as Record<string, string>,
     fallen: 'Gefallen',
     itemFound: 'Fundstück:',
     heroUp: (n: string) => `${n} steigt eine Stufe auf!`,
@@ -398,6 +612,7 @@ export const T = {
     crafted: (n: string) => `Geschmiedet: ${n}`,
   },
   ok: 'Alles klar',
+  dyn: DYN,
   install: 'Tipp: Im Browser-Menü „Zum Startbildschirm hinzufügen“ wählen, dann startet Kronenerbe wie eine App.',
 };
 

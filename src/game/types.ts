@@ -1,3 +1,5 @@
+import type { Effect } from './research';
+
 export const RESOURCES = ['wood', 'stone', 'wheat', 'fish', 'flour', 'bread', 'ore', 'iron', 'weapons', 'armor', 'gold'] as const;
 export type Resource = (typeof RESOURCES)[number];
 export type ResourceMap = Record<Resource, number>;
@@ -51,7 +53,7 @@ export type QuestSlot = { quest: Quest } | { readyAt: number };
 
 export const UNIT_TYPES = ['spear', 'archer', 'sword', 'rider', 'catapult'] as const;
 export type UnitType = (typeof UNIT_TYPES)[number];
-export const ENEMY_TYPES = ['thug', 'bowman', 'raider', 'captain'] as const;
+export const ENEMY_TYPES = ['thug', 'bowman', 'raider', 'captain', 'king'] as const;
 export type EnemyType = (typeof ENEMY_TYPES)[number];
 export const HERO_IDS = ['konrad', 'mira', 'alma'] as const;
 export type HeroId = (typeof HERO_IDS)[number];
@@ -97,6 +99,8 @@ export interface Camp {
   units: { type: EnemyType; count: number }[];
   trait: CampTrait | null;
   spawnedAt: number;
+  /** Lager des Endbosses (Etappe 4). */
+  boss?: boolean;
 }
 
 export type ArmyKey = UnitType | HeroId;
@@ -147,10 +151,99 @@ export interface GameState {
   /** Verbesserungen der Schmiede: Waffen- und Rüstungsstufe. */
   forge: { weapons: number; armor: number; crafted: number };
   camps: Camp[];
-  threat: { nextAt: number; counter: number; offlineSpawned: boolean };
+  threat: { nextAt: number; counter: number; offlineSpawned: boolean; boss?: boolean };
   lives: number;
   formation: Formation;
   formations: (Formation | null)[];
+  /* Etappe 4 */
+  /** Was über alle Dynastien hinweg bleibt. */
+  meta: Meta;
+  /** Herrscher dieser Dynastie; null, solange noch gewählt wird. */
+  heir: Heir | null;
+  /** Erben zur Wahl, solange heir null ist. */
+  heirChoices: Heir[];
+  /** Gewählte Segen (IDs). */
+  blessings: string[];
+  /** Offene Segen-Wahlen (je drei IDs), nach Siegen. */
+  blessingOffers: string[][];
+  /** Wie oft in dieser Dynastie noch neu gewürfelt werden darf. */
+  rerolls: number;
+  /** Gespielte Zeit (nur im Spiel, nicht offline), für Ereignisse. */
+  activeTime: number;
+  event: GameEventState | null;
+  eventAt: number;
+  eventCounter: number;
+  /** Zeitlich begrenzte Wirkungen aus Ereignissen. */
+  buffs: Buff[];
+  /** Ende der Dynastie; danach wird nicht mehr weitergerechnet. */
+  ended: DynastyEnd | null;
+}
+
+export type Path = 'builder' | 'general' | 'merchant' | 'mage';
+export const PATHS: Path[] = ['builder', 'general', 'merchant', 'mage'];
+
+export interface Heir {
+  /** Index in der Namensliste. */
+  name: number;
+  female: boolean;
+  /** Zufallszahl für Porträt und Wappen. */
+  look: number;
+  leaning: Path;
+  traits: string[];
+}
+
+export interface GameEventState {
+  id: string;
+  /** Mengen werden beim Erscheinen festgelegt. */
+  scale: number;
+  seed: number;
+}
+
+export interface Buff {
+  effect: Effect;
+  until: number;
+  src: string;
+}
+
+export type EndReason = 'fall' | 'abdicate' | 'victory';
+
+export interface FamePart {
+  key: string;
+  value: number;
+}
+
+export interface DynastyEnd {
+  reason: EndReason;
+  fame: FamePart[];
+  total: number;
+}
+
+export interface ChronicleEntry {
+  no: number;
+  heir: Heir;
+  seed: number;
+  landscape: string;
+  startedAt: number;
+  endedAt: number;
+  playSeconds: number;
+  reason: EndReason;
+  fame: number;
+  settlement: number;
+  castle: number;
+  citizens: number;
+  battlesWon: number;
+  blessings: string[];
+}
+
+export interface Meta {
+  /** Nummer der laufenden Dynastie (ab 1). */
+  dynasty: number;
+  /** Ruhm, der noch ausgegeben werden kann. */
+  fame: number;
+  fameTotal: number;
+  /** Stufen der Vermächtnis-Boni. */
+  legacy: Record<string, number>;
+  chronicle: ChronicleEntry[];
   bestiary: Partial<Record<EnemyType, { seen: number; defeated: number }>>;
 }
 

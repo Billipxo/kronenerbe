@@ -1,3 +1,4 @@
+import { maxLives } from '../game/dynasty';
 /** Oberfläche für Heer, Helden, Aufstellung, Bestiarium, Lager und Schmiede (HTML-Bausteine). */
 import { BUILDINGS } from '../game/buildings';
 import {
@@ -20,7 +21,8 @@ export function costHtml(s: GameState, c: Cost, check = true) {
 }
 
 export function livesHtml(s: GameState) {
-  return `<span class="lives" title="${T.army.lives(s.lives)}">${[0, 1, 2].map((i) => img(resIcon(i < s.lives ? 'heart' : 'heartEmpty'))).join('')}</span>`;
+  const max = maxLives(s);
+  return `<span class="lives" title="${T.army.lives(s.lives, max)}">${Array.from({ length: max }, (_, i) => img(resIcon(i < s.lives ? 'heart' : 'heartEmpty'))).join('')}</span>`;
 }
 
 /** Abschnitt im Gebäudemenü von Kaserne, Schießstand, Stall und Werkstatt. */
@@ -81,7 +83,7 @@ export function campHtml(s: GameState, c: Camp): string {
   const heroes = s.heroes.filter((h) => s.formation.join[h.id] && heroReady(s, h)).map((h) => T.heroes[h.id].name);
   const any = own.length > 0 || heroes.length > 0;
   const cmp = lvl > 0 && any ? `<p class="${compare(s, c) === 'strong' ? 'good' : compare(s, c) === 'weak' ? 'bad' : ''}"><b>${T.camp.compare[compare(s, c)]}</b></p>` : '';
-  return `<div class="body"><p class="muted">${T.camp.info}</p><h3>${T.camp.enemy}</h3>${enemy}
+  return `<div class="body"><p class="muted">${c.boss ? T.dyn.bossInfo : T.camp.info}</p><h3>${T.camp.enemy}</h3>${enemy}
     <h3>${T.camp.yourArmy}</h3><p>${any ? [...own, ...heroes].join(', ') : T.camp.noArmy}</p>${cmp}
     <div class="row"><button class="btn" data-act="formation">${T.camp.formation}</button>
     <button class="btn primary" data-act="attack" ${any ? '' : 'disabled'}>${img(resIcon('sword'), 'ico big')} ${T.camp.attack}</button></div></div>`;
@@ -100,7 +102,7 @@ export function armyModalHtml(s: GameState, tab: ArmyTab, sel: { hero: HeroId | 
   else if (tab === 'heroes') body = heroesHtml(s, sel);
   else if (tab === 'formation') body = formationHtml(s);
   else body = bestiaryHtml(s);
-  return `<div class="tabs">${tabs}</div><p class="lives-row">${livesHtml(s)} <span class="small">${T.army.lives(s.lives)}</span></p>${body}`;
+  return `<div class="tabs">${tabs}</div><p class="lives-row">${livesHtml(s)} <span class="small">${T.army.lives(s.lives, maxLives(s))}</span></p>${body}`;
 }
 
 function troopsHtml(s: GameState): string {
@@ -170,9 +172,9 @@ function formationHtml(s: GameState): string {
 }
 
 function bestiaryHtml(s: GameState): string {
-  const list = ENEMY_TYPES.filter((e) => s.bestiary[e]).map((e) => {
+  const list = ENEMY_TYPES.filter((e) => s.meta.bestiary[e]).map((e) => {
     const d = ENEMIES[e];
-    const b = s.bestiary[e]!;
+    const b = s.meta.bestiary[e]!;
     return `<div class="beast"><b>${T.enemies[e]}</b> <span class="muted small">${T.army.beaten(b.defeated)}</span>
       <p class="small">Leben ${d.hp} · Angriff ${d.atk}${d.ranged ? ' · Fernkampf' : ''}${d.big ? ' · groß' : ''}</p>
       <p class="small"><b>${T.army.strong}</b> ${T.enemyInfo[e].strong} <b>${T.army.weak}</b> ${T.enemyInfo[e].weak}</p></div>`;

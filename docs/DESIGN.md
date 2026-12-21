@@ -328,6 +328,9 @@ Was die Vorgabe offenlässt, entscheide ich hier, jeweils mit einem Satz Begrün
 - **Startvorrat Fisch:** Neue Spiele beginnen mit 40 Fisch, damit die ersten Bürger versorgt sind, bis die Fischerhütte steht.
 - **Aktiv gegen nebenbei:** Der Zeitraffer vergleicht eine Stunde aktiv (bauen, ausbauen, Aufträge) mit einer Stunde offline ab demselben Stand nach einem Tag; Ergebnis etwa Faktor 2,7.
 - **Neue Systeme nach und nach:** Aufträge, Forschung und Berater erscheinen erst, wenn sie freigeschaltet sind, und werden einmal in höchstens zwei Sätzen erklärt.
+
+### Etappe 3
+
 - **Erstes Banditenlager nach 10 Minuten:** Es ist fest klein (5 Raufbolde, 2 Schützen); Konrad und zwei Speerträger reichen, damit der erste Kampf nach 10–15 Minuten kommt.
 - **Lager in Abständen von 1–2 Stunden:** Höchstens eines je Abwesenheit, und nach der Rückkehr frühestens eine Stunde später das nächste, damit beim Zurückkommen nicht gleich zwei warten; höchstens drei Lager gleichzeitig.
 - **Bremse nur im Spiel:** Jedes Lager bremst die Arbeit um 10 % (höchstens 30 %), offline nie, die Burg nie.
@@ -345,3 +348,21 @@ Was die Vorgabe offenlässt, entscheide ich hier, jeweils mit einem Satz Begrün
 - **Truppen nach Siedlungsstufe:** Speerträger und Bogenschützen kosten Fisch und Holz und gibt es von Anfang an; Schwertkämpfer, Reiter und Katapulte brauchen Waffen oder Rüstung und kommen mit der Stadt.
 - **Ausbildung läuft auch offline:** Kasernen bilden aus, bis ihre Plätze oder das Ziel erreicht sind, und warten, wenn Rohstoffe fehlen.
 - **Zwei neue Reichsaufträge:** „Kaserne bauen“ und „Ein Lager besiegen“ stehen nach dem Steinbruch; alte Spielstände werden passend verschoben.
+
+### Etappe 4
+
+- **Alte Spielstände werden zur 1. Dynastie:** Sie bekommen einen Gründer ohne Eigenschaften, damit sich am laufenden Spiel nichts ändert.
+- **Neigung der Erben nur als Anzeige:** Die Spielwege kommen erst mit Etappe 5; vorher hätte die Neigung keine Wirkung.
+- **Keine Zeit ohne Herrscher:** Während der Erbenwahl und nach dem Ende einer Dynastie läuft nichts weiter, auch offline nicht, damit man nichts verpasst.
+- **Ereignisse nur beim Spielen:** Das erste nach 20 Minuten Spielzeit, dann alle 15–30 Minuten; immer nur eines wartet, und es verfällt nicht, damit Abwesenheit nie bestraft wird.
+- **Ereignisse wachsen mit der Burg:** Kosten und Gewinne verdoppeln sich je Burgstufe, Truppen etwas weniger, damit sie später nicht bedeutungslos werden.
+- **Segen nach jedem gewonnenen Kampf:** Drei zur Wahl (gewöhnlich 64 %, selten 28 %, legendär 8 %); Segen gelten bis zum Ende der Dynastie und wiederholen sich nicht.
+- **Endboss ab Königreich:** Das Lager des Räuberkönigs erscheint einmal und wartet; der Kampf darf bis zu 180 Sekunden dauern und hat drei Phasen (Verstärkung unter 60 %, Raserei und Rauch unter 30 %).
+- **Burg-Leben:** Drei, mehr über das Vermächtnis „Alte Mauern“; jede Niederlage kostet eines, beim letzten fällt die Burg und die Dynastie endet.
+- **Ruhm-Formel:** Siedlungsstufe (Stadt 25, Königreich 60), 4 je Burgstufe über 1, 1 je 20 Bürger, 1 je gewonnenem Kampf, 1 je Forschung, 120 für den Sieg über den Räuberkönig. Abdanken nach einem Tag bringt etwa 30–50 Ruhm, nach zwei Tagen 50–80.
+- **Vermächtnis nur zwischen Dynastien:** Einkaufen geht nur nach dem Ende oder vor der Erbenwahl, damit die Entscheidung bewusst fällt.
+- **Vorsprung der nächsten Dynastie:** „Fleißiges Volk“ gibt +15 % je Stufe; mit dem Ruhm aus zwei Tagen (Fleißiges Volk und Volle Truhen) produziert die nächste Dynastie am ersten Tag im Schnitt etwa 10 % mehr (Zeitraffer über 6 Karten).
+- **Bestiarium und Chronik sind dauerhaft:** Sie überleben jede Dynastie, ebenso Einstellungen und gesehene Hinweise.
+- **Landschaft vorerst immer „Wiese und Wald“:** Weitere Landschaften kommen mit Etappe 6; die Karte ist trotzdem bei jeder Dynastie neu.
+- **Ruhm vom Gesandten sofort:** Das Ereignis „Gesandter“ schreibt Ruhm direkt gut, nicht erst am Ende, damit er nicht verloren geht.
+- **Kampf läuft in Echtzeit mit Restzeit:** Kurze Bilder (60 pro Sekunde) werden gesammelt, bis ein Kampfschritt voll ist; vorher blieb der Kampf auf manchen Geräten stehen.

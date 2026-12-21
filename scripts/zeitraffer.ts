@@ -4,6 +4,8 @@
  *
  *   npm run zeitraffer            → typischer Spieler: 5 kurze Besuche à 3 Min. + 1 × 30 Min. pro Tag
  *   npm run zeitraffer -- aktiv   → eine Stunde aktiv gegen eine Stunde offline
+ *   npm run zeitraffer -- dynastie       → Ruhm beim Abdanken je Tag, Endboss, Einkauf im Vermächtnis
+ *   npm run zeitraffer -- vermaechtnis   → Vorsprung der nächsten Dynastie, über 6 Karten gemittelt
  */
 import { writeFileSync } from 'node:fs';
 import { exportCode } from '../src/save/backup';
@@ -14,13 +16,17 @@ import { claimQuest, currentEmpire, questDone } from '../src/game/quests';
 import { RESEARCH } from '../src/game/research';
 import {
   activeNeeds, build, buildCost, canAfford, cap, castleLevel, citizens, citizensByClass, covered, landProblem, lockedBy,
-  neighborBonus, newGame, placeProblem, productionRates, researchProblem, satisfaction, settlementProgress, sendSettlers, startResearch, step,
+  lastRun, neighborBonus, newGame, placeProblem, productionRates, researchProblem, satisfaction, settlementProgress, sendSettlers, startResearch, step,
   TICK, tileAt, upgrade, upgradeCost, upgradeProblem, workersNeeded,
 } from '../src/game/sim';
 import type { BuildingType, GameState, Need, Resource } from '../src/game/types';
 import { RESOURCES } from '../src/game/types';
 import { armyPower, campPower, PREPARED_RATIO } from '../src/game/military';
 import { autoAbilities, battleTick, createBattle, finishBattle } from '../src/game/battle';
+import { abdicate, buyLegacy, chooseBlessing, chooseHeir, fameParts, fameSum, legacyCost, legacyProblem, LEGACY, newMeta, nextDynasty } from '../src/game/dynasty';
+import { blessingById } from '../src/game/dynastyData';
+import { optionProblem, resolveEvent, eventById } from '../src/game/events';
+import type { Meta } from '../src/game/types';
 
 const seed = Number(process.env.SEED ?? 12345);
 const H = 3600;
@@ -74,8 +80,35 @@ function tryBuild(s: GameState, t: BuildingType) {
   return !!spot && build(s, t, spot[0], spot[1]).ok;
 }
 
+/** Neues Spiel mit dem ersten Erben (für Vergleichbarkeit immer Platz 0). */
+function start(seedNo: number, meta?: Meta): GameState {
+  const s = newGame(seedNo, 0, meta ?? newMeta());
+  chooseHeir(s, 0);
+  return s;
+}
+
+/** Segen: der seltenste, bei Gleichstand der erste. Ereignis: erste machbare Wahl. */
+function botDynasty(s: GameState): boolean {
+  if (s.blessingOffers.length) {
+    const o = s.blessingOffers[0];
+    const best = o.map((id, i) => [blessingById(id)!.rarity, -i] as const).sort((a, b) => b[0] - a[0] || b[1] - a[1])[0];
+    chooseBlessing(s, -best[1]);
+    return true;
+  }
+  if (s.event) {
+    const n = eventById(s.event.id)!.options.length;
+    let pick = n - 1;
+    for (let i = 0; i < n - 1; i++) if (!optionProblem(s, i)) { pick = i; break; }
+    resolveEvent(s, pick);
+    return true;
+  }
+  return false;
+}
+
 /** Ein vernünftiger, entspannter Spieler. Gibt true zurück, wenn er etwas getan hat. */
 function botAct(s: GameState): boolean {
+  if (s.ended) return false;
+  if (botDynasty(s)) return true;
   // Aufträge einsammeln
   const g = currentEmpire(s);
   if (g && questDone(s, g) && claimQuest(s, -1)) return true;
@@ -158,6 +191,7 @@ const campTimes: number[] = [];
 let seenCamps = new Set<number>();
 /** Angreifen, wenn das Heer gut vorbereitet ist. Aktive Spieler setzen Fähigkeiten ein. */
 function botFight(s: GameState, active: boolean) {
+  if (s.ended) return;
   for (const c of s.camps) if (!seenCamps.has(c.id)) { seenCamps.add(c.id); campTimes.push(tAt); }
   const camp = [...s.camps].sort((a, b) => campPower(a) - campPower(b))[0];
   if (!camp || armyPower(s) < PREPARED_RATIO * campPower(camp)) return;
@@ -177,11 +211,13 @@ function mark(s: GameState) {
   key('Burg 5', castleLevel(s) >= 5);
   key('Königreich', s.settlement >= 3);
   key('Erster Kampf', s.stats.battlesWon + s.stats.battlesLost > 0);
+  key('Endboss da', s.camps.some((c) => c.boss));
+  key('Dynastie endet', !!s.ended);
 }
 
 /** Aktive Zeit: alle 20 Sekunden handelt der Bot. */
 function playActive(s: GameState, seconds: number) {
-  for (let t = 0; t < seconds; t += TICK) {
+  for (let t = 0; t < seconds && !s.ended; t += TICK) {
     step(s, TICK);
     s.lastSeen += TICK * 1000;
     tAt += TICK;
@@ -193,6 +229,7 @@ function playActive(s: GameState, seconds: number) {
   }
 }
 function away(s: GameState, seconds: number) {
+  if (s.ended) return;
   catchUp(s, s.lastSeen + seconds * 1000);
   tAt += seconds;
   mark(s);
@@ -227,7 +264,7 @@ const checks: [string, boolean][] = [];
 
 if (mode === 'aktiv') {
   // Vergleich ab einem Stand nach einem typischen ersten Tag (nicht ganz am Anfang, wo jedes Gebäude viel ausmacht).
-  const base = newGame(seed, 0);
+  const base = start(seed);
   typicalDay(base, Number(process.env.TAGE ?? 1));
   // Wie ein Spieler, der vor dem Weggehen seine Vorräte ausgibt: Lager auf ein Drittel leeren, damit es nicht gleich voll ist.
   for (const k of RESOURCES) base.resources[k] = Math.min(base.resources[k], cap(base) / 3);
@@ -239,8 +276,32 @@ if (mode === 'aktiv') {
   const f = gold(a) / gold(b);
   console.log(`Produziert in 1 Std. aktiv: ${gold(a).toFixed(0)}, offline: ${gold(b).toFixed(0)}, Faktor ${f.toFixed(2)} (Ziel 2–3)`);
   checks.push(['Aktiv bringt etwa 2–3 × so viel wie offline', f >= 1.8 && f <= 3.5]);
+} else if (mode === 'vermaechtnis') {
+  // Nur der Vorsprung durch Vermächtnis, gemittelt über mehrere Karten (der Bot schwankt je Karte stark)
+  const buy = (process.env.KAUF ?? 'industry,wealth').split(',');
+  const ratios: number[] = [];
+  for (const sd of [1, 2, 3, 4, 5, 6]) {
+    const run = (legacy: Record<string, number>) => {
+      tAt = 0; fights.length = 0; campTimes.length = 0; seenCamps = new Set();
+      const x = nextDynasty(start(sd), sd, 0);
+      x.meta.legacy = legacy;
+      Object.assign(x, nextDynasty(x, sd, 0));
+      chooseHeir(x, 0);
+      playActive(x, 30 * 60);
+      typicalDay(x, 1);
+      return sum(x.stats.produced);
+    };
+    const a = run({}), b = run(Object.fromEntries(buy.map((k) => [k, 1])));
+    ratios.push(b / a);
+    console.log(`Karte ${sd}: ${a.toFixed(0)} → ${b.toFixed(0)} (${((b / a - 1) * 100).toFixed(0)} %)`);
+  }
+  const avg = ratios.reduce((x, y) => x + y, 0) / ratios.length;
+  console.log(`Im Schnitt ${((avg - 1) * 100).toFixed(0)} % mehr produziert am 1. Tag mit ${buy.join(' + ')}`);
+  checks.push(['2. Dynastie startet etwa 10–20 % stärker', avg >= 1.08 && avg <= 1.3]);
+} else if (mode === 'dynastie') {
+  runDynasties();
 } else {
-  const s = newGame(seed, 0);
+  const s = start(seed);
   playActive(s, 10 * 60);
   line('10 Min', s);
   checks.push(['In 10 Minuten stehen mindestens 5 Gebäude', s.buildings.length - 2 >= 5]);
@@ -280,6 +341,58 @@ if (mode === 'aktiv') {
   checks.push(['Kein Kampf unter 15 Sekunden', dur.every((d) => d >= 15)]);
   checks.push(['Vorbereitet gewinnt man meistens', fights.length > 0 && won / fights.length >= 0.75]);
   checks.push(['Zahlen bleiben lesbar (unter einigen Millionen)', RESOURCES.every((r) => s.resources[r] < 5e6)]);
+}
+
+/** Zwei Dynastien: Ruhm der ersten, Vermächtnis kaufen, Vorsprung der zweiten. */
+function runDynasties() {
+  const reset = () => { tAt = 0; fights.length = 0; campTimes.length = 0; seenCamps = new Set(); for (const k in milestones) delete milestones[k]; };
+  // Ruhm, wenn man nach 1, 2 oder 3 Tagen abdankt
+  const s1 = start(seed);
+  playActive(s1, 30 * 60);
+  const fameAt: number[] = [];
+  for (let d = 1; d <= 6 && !s1.ended; d++) {
+    typicalDay(s1, 1);
+    fameAt.push(fameSum(fameParts(s1)));
+    console.log(`Tag ${d}: Ruhm bei Abdanken ${fameAt[d - 1]}, Stufe ${s1.settlement}, Burg ${castleLevel(s1)}, Segen ${s1.blessings.length}, Ereignisse ${s1.eventCounter}, Leben ${s1.lives}`);
+  }
+  console.log('Meilensteine 1. Dynastie:');
+  for (const [k, t] of Object.entries(milestones)) console.log(`  ${k.padEnd(20)} nach ${fmtT(t)}`);
+  const end1 = s1.ended ?? abdicate(s1, 0)!;
+  console.log(`1. Dynastie endet (${end1.reason}) mit ${fameSum(end1.fame)} Ruhm`);
+  checks.push(['Abdanken nach 1–2 Tagen bringt Ruhm für 1–2 Vermächtnis-Boni', (fameAt[1] ?? 0) >= 50 && (fameAt[0] ?? 0) >= 25]);
+  checks.push(['Endboss erscheint und wird in 3–5 Tagen besiegt', end1.reason === 'victory' && (milestones['Dynastie endet'] ?? Infinity) <= 5 * 86400]);
+  // Mit Ruhm aus einem zweitägigen Lauf einkaufen: erst Wirtschaft, dann das Günstigste (typischer Spieler)
+  const meta: Meta = structuredClone(s1.meta);
+  meta.fame = fameAt[1];
+  const bought: string[] = [];
+  const prefer = ['industry', 'wealth', 'scholars', 'arms'];
+  for (;;) {
+    const ids = LEGACY.filter((l) => !legacyProblem(meta, l.id)).sort((a, b) => {
+      const pa = prefer.indexOf(a.id), pb = prefer.indexOf(b.id);
+      return (pa < 0 ? 99 : pa) - (pb < 0 ? 99 : pb) || legacyCost(meta, a.id)! - legacyCost(meta, b.id)!;
+    });
+    if (!ids.length || !buyLegacy(meta, ids[0].id)) break;
+    bought.push(ids[0].id);
+  }
+  console.log(`Gekauft mit ${fameAt[1]} Ruhm: ${bought.join(', ')}`);
+  // Gleicher Erbe wie in der 1. Dynastie, damit nur das Vermächtnis den Unterschied macht.
+  const second = (m: Meta) => {
+    reset();
+    const x = nextDynasty({ ...start(seed), meta: m }, seed, 0);
+    x.heirChoices[0] = structuredClone(s1.heir!);
+    chooseHeir(x, 0);
+    playActive(x, 30 * 60);
+    typicalDay(x, 1);
+    return x;
+  };
+  // Vorsprung nach einem Tag: Produktion pro Minute und Heeresstärke (gleicher Erbe, gleiche Karte)
+  const rate = (x: GameState) => (lastRun.clear(), 0) + Object.values(productionRates(x)).reduce((a, v) => a + Math.max(0, v), 0);
+  const x0 = second({ ...structuredClone(meta), legacy: {} });
+  const x1 = second(meta);
+  const fr = rate(x1) / rate(x0), fa = armyPower(x1) / armyPower(x0);
+  console.log(`Gebäude ${x0.buildings.length} → ${x1.buildings.length}, Bürger ${citizens(x0)} → ${citizens(x1)}, Burg ${castleLevel(x0)} → ${castleLevel(x1)}, produziert ${sum(x0.stats.produced).toFixed(0)} → ${sum(x1.stats.produced).toFixed(0)}, Forschung ${x0.research.done.length} → ${x1.research.done.length}`);
+  console.log(`Nach 1 Tag: Produktion ${rate(x0).toFixed(1)} → ${rate(x1).toFixed(1)} /s (${((fr - 1) * 100).toFixed(0)} %), Heer ${armyPower(x0).toFixed(0)} → ${armyPower(x1).toFixed(0)} (${((fa - 1) * 100).toFixed(0)} %)`);
+  void fr; void fa; // nur zur Info; die Leitplanke prüft „vermaechtnis“ über mehrere Karten
 }
 
 console.log('\nLeitplanken:');

@@ -2,9 +2,15 @@ import { cap, step } from './sim';
 import type { StepEvents } from './sim';
 import { RESOURCES, emptyResources } from './types';
 import { CAMP_INTERVAL } from './military';
+import { allEffects } from './effects';
 import type { GameState, ResourceMap } from './types';
 
 export const MAX_OFFLINE_SECONDS = 24 * 3600;
+
+/** Höchstens 24 Stunden, mit Vermächtnis mehr. */
+export function maxOffline(s: GameState): number {
+  return MAX_OFFLINE_SECONDS + allEffects(s).reduce((a, e) => a + (e.kind === 'offline' ? e.hours * 3600 : 0), 0);
+}
 /** Schrittweite der Nachrechnung: große Schritte statt Sekunde für Sekunde. */
 export const OFFLINE_STEP = 60;
 
@@ -33,10 +39,11 @@ export interface OfflineReport {
  * Rechnet die Zeit seit dem letzten Besuch nach. Offline passiert nur Gutes:
  * Es wird nur produziert, die Zufriedenheit sinkt nie. Eine zurückgestellte Uhr ergibt einfach 0.
  */
-export function catchUp(s: GameState, now: number, maxSeconds = MAX_OFFLINE_SECONDS): OfflineReport {
+export function catchUp(s: GameState, now: number, maxSeconds = maxOffline(s)): OfflineReport {
   const raw = (now - s.lastSeen) / 1000;
   const away = Number.isFinite(raw) && raw > 0 ? raw : 0;
-  const total = Math.min(away, maxSeconds);
+  // Nach dem Ende einer Dynastie läuft nichts weiter (die Erbenwahl hält das Spiel in main.ts an).
+  const total = s.ended ? 0 : Math.min(away, maxSeconds);
   const start = { ...s.resources };
   const trained = s.stats.trained;
   const rep: OfflineReport = {

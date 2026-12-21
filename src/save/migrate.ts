@@ -1,9 +1,12 @@
 import { generateWorld, START_OFFSET, startBlocks, WORLD_SIZE } from '../game/land';
 import { defaultFormation, FIRST_CAMP_AT } from '../game/military';
 import { EMPIRE_V3_INSERT_AT, EMPIRE_V3_INSERTED, initialQuests } from '../game/quests';
-import { militaryStart, newGame, SAVE_VERSION } from '../game/sim';
-import { emptyResources, ENEMY_TYPES, HERO_IDS, NEEDS, RESOURCES, UNIT_TYPES } from '../game/types';
-import type { GameState } from '../game/types';
+import { dynastyStart, militaryStart, newGame, SAVE_VERSION } from '../game/sim';
+import { founder, makeHeirs, newMeta } from '../game/dynasty';
+import { blessingById, legacyById, NAME_COUNT, traitById } from '../game/dynastyData';
+import { eventById, FIRST_EVENT_AT } from '../game/events';
+import { emptyResources, ENEMY_TYPES, HERO_IDS, NEEDS, PATHS, RESOURCES, UNIT_TYPES } from '../game/types';
+import type { GameState, Heir, Meta } from '../game/types';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type Migration = (old: any) => any;
@@ -36,6 +39,18 @@ export const MIGRATIONS: Record<number, Migration> = {
       ...militaryStart(),
       threat: { nextAt: num(s.simTime) + FIRST_CAMP_AT, counter: 0, offlineSpawned: false },
       quests: s.quests ? { ...s.quests, empire: empire >= EMPIRE_V3_INSERT_AT ? empire + EMPIRE_V3_INSERTED : empire } : s.quests,
+    };
+  },
+  /** Etappe 4: Der bisherige Stand wird die erste Dynastie. Ihr Gründer hat keine Eigenschaften; das Bestiarium wandert in den bleibenden Teil. */
+  3: (s) => {
+    const meta = { ...newMeta(), bestiary: s.bestiary ?? {} };
+    const { bestiary: _drop, ...rest } = s;
+    void _drop;
+    return {
+      ...rest,
+      ...dynastyStart(meta, s.seed >>> 0),
+      heir: founder(s.seed >>> 0),
+      heirChoices: [],
     };
   },
 };
@@ -112,6 +127,55 @@ function repair(s: any, version: number): GameState {
       timer: num(s.advisors?.timer),
     },
     ...repairMilitary(s, fresh),
+    ...repairDynasty(s),
+  };
+}
+
+function repairHeir(h: any): Heir | null {
+  if (!h || typeof h !== 'object') return null;
+  return {
+    name: Math.max(0, Math.floor(num(h.name))) % NAME_COUNT, female: !!h.female, look: num(h.look) >>> 0,
+    leaning: PATHS.includes(h.leaning) ? h.leaning : 'builder',
+    traits: Array.isArray(h.traits) ? h.traits.filter((t: unknown) => typeof t === 'string' && traitById(t)) : [],
+  };
+}
+
+function repairDynasty(s: any) {
+  const m = s.meta ?? {};
+  const bestiary: Meta['bestiary'] = {};
+  for (const e of ENEMY_TYPES) if (m.bestiary?.[e]) bestiary[e] = { seen: num(m.bestiary[e].seen), defeated: num(m.bestiary[e].defeated) };
+  const legacy: Record<string, number> = {};
+  for (const [k, v] of Object.entries(m.legacy ?? {})) if (legacyById(k)) legacy[k] = Math.max(0, Math.floor(num(v)));
+  const meta: Meta = {
+    dynasty: Math.max(1, Math.floor(num(m.dynasty, 1))),
+    fame: Math.max(0, num(m.fame)),
+    fameTotal: Math.max(0, num(m.fameTotal)),
+    legacy,
+    chronicle: Array.isArray(m.chronicle) ? m.chronicle.filter((c: any) => c && typeof c === 'object' && repairHeir(c.heir)) : [],
+    bestiary,
+  };
+  const heir = repairHeir(s.heir);
+  let heirChoices = Array.isArray(s.heirChoices) ? s.heirChoices.map(repairHeir).filter(Boolean) as Heir[] : [];
+  if (!heir && !heirChoices.length) heirChoices = makeHeirs(meta, s.seed >>> 0);
+  const ev = s.event && typeof s.event.id === 'string' && eventById(s.event.id) ? { id: s.event.id, scale: num(s.event.scale, 1), seed: num(s.event.seed) } : null;
+  const end = s.ended && typeof s.ended === 'object' && ['fall', 'abdicate', 'victory'].includes(s.ended.reason)
+    ? { reason: s.ended.reason, fame: Array.isArray(s.ended.fame) ? s.ended.fame : [], total: num(s.ended.total) }
+    : null;
+  return {
+    meta,
+    heir: heir,
+    heirChoices: heir ? [] : heirChoices,
+    blessings: Array.isArray(s.blessings) ? s.blessings.filter((b: unknown) => typeof b === 'string' && blessingById(b)) : [],
+    blessingOffers: Array.isArray(s.blessingOffers)
+      ? s.blessingOffers.filter((o: unknown) => Array.isArray(o) && o.length && o.every((b) => typeof b === 'string' && blessingById(b)))
+      : [],
+    rerolls: Math.max(0, Math.floor(num(s.rerolls))),
+    activeTime: num(s.activeTime),
+    event: ev,
+    eventAt: num(s.eventAt, FIRST_EVENT_AT),
+    eventCounter: num(s.eventCounter),
+    buffs: Array.isArray(s.buffs) ? s.buffs.filter((b: any) => b?.effect && typeof b.effect.kind === 'string' && Number.isFinite(b.until)) : [],
+    ended: end,
   };
 }
 
@@ -128,8 +192,6 @@ function repairMilitary(s: any, fresh: GameState) {
     : fresh.heroes;
   const f = defaultFormation();
   const formation = s.formation?.rows && s.formation?.join ? { rows: { ...f.rows, ...s.formation.rows }, join: { ...f.join, ...s.formation.join } } : f;
-  const bestiary: GameState['bestiary'] = {};
-  for (const e of ENEMY_TYPES) if (s.bestiary?.[e]) bestiary[e] = { seen: num(s.bestiary[e].seen), defeated: num(s.bestiary[e].defeated) };
   return {
     army,
     training: s.training && typeof s.training === 'object' ? s.training : {},
@@ -140,10 +202,10 @@ function repairMilitary(s: any, fresh: GameState) {
     camps: Array.isArray(s.camps) ? s.camps : [],
     threat: {
       nextAt: num(s.threat?.nextAt, fresh.threat.nextAt), counter: num(s.threat?.counter), offlineSpawned: !!s.threat?.offlineSpawned,
+      boss: !!s.threat?.boss,
     },
-    lives: Math.max(1, Math.min(3, num(s.lives, 3))),
+    lives: Math.max(0, Math.min(9, num(s.lives, 3))),
     formation,
     formations: Array.isArray(s.formations) ? [0, 1, 2].map((i) => s.formations[i] ?? null) : [null, null, null],
-    bestiary,
   };
 }

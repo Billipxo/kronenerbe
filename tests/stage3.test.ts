@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoAbilities, battleTick, createBattle, finishBattle, resolveInstant, useAbility } from '../src/game/battle';
+import { autoAbilities, battleAdvance, battleTick, createBattle, finishBattle, resolveInstant, useAbility } from '../src/game/battle';
 import {
   armyPower, brake, campPower, campUnits, capacity, counter, craftItem, equip, FIRST_CAMP_AT, forgeUpgrade, heroStats, MAX_CAMPS,
   newHero, rankOf, spawnCamp, unitStats,
@@ -8,6 +8,7 @@ import { START_OFFSET } from '../src/game/land';
 import { catchUp } from '../src/game/offline';
 import { mulberry32 } from '../src/game/rng';
 import { newGame, outputRate, step } from '../src/game/sim';
+import { SAVE_VERSION } from '../src/game/sim';
 import { migrate } from '../src/save/migrate';
 import type { BuildingType, Camp, GameState } from '../src/game/types';
 
@@ -135,7 +136,7 @@ describe('Kampf', () => {
     expect(s.resources.wood).toBeGreaterThan(0);
     expect(s.army.spear.xp).toBeGreaterThan(0);
     expect(s.stats.battlesWon).toBe(1);
-    expect(s.bestiary.thug?.seen).toBe(1);
+    expect(s.meta.bestiary.thug?.seen).toBe(1);
     expect(s.heroes[0].level * 100 + s.heroes[0].xp).toBeGreaterThan(100);
   });
   it('Niederlage: Rohstoffe weg, Truppen weg, ein Leben weg, Held verletzt, Gebäude bleiben', () => {
@@ -155,14 +156,17 @@ describe('Kampf', () => {
     // Verletzte Helden ziehen nicht mit
     expect(createBattle(s, c).groups.some((g) => g.key === 'konrad')).toBe(false);
   });
-  it('Die Burg behält in Etappe 3 immer mindestens ein Leben', () => {
+  it('Nach drei Niederlagen fällt die Burg und die Dynastie endet', () => {
     const s = newGame(1, 0);
     for (let i = 0; i < 5; i++) {
+      if (s.ended) break;
       const c = camp(s, [{ type: 'captain', count: 3 }]);
       finishBattle(s, createBattle(s, c));
       s.camps = [];
     }
-    expect(s.lives).toBe(1);
+    expect(s.lives).toBe(0);
+    expect(s.ended?.reason).toBe('fall');
+    expect(s.stats.battlesLost).toBe(3);
   });
 });
 
@@ -259,11 +263,21 @@ describe('Migration auf Version 3', () => {
     (s.quests as { empire: number }).empire = 7;
     (s as { simTime: number }).simTime = 5000;
     const m = migrate(s);
-    expect(m.version).toBe(3);
+    expect(m.version).toBe(SAVE_VERSION);
     expect(m.lives).toBe(3);
     expect(m.heroes[0].id).toBe('konrad');
     expect(m.army.spear.count).toBe(0);
     expect(m.quests.empire).toBe(9);
     expect(m.threat.nextAt).toBeGreaterThan(5000);
+  });
+});
+
+describe('Kampf in Echtzeit', () => {
+  it('läuft auch bei kurzen Bildern (60 pro Sekunde) weiter', () => {
+    const s = newGame(1, 0);
+    s.army.spear.count = 10;
+    const b = createBattle(s, camp(s, [{ type: 'thug', count: 5 }]));
+    for (let i = 0; i < 60 && !b.result; i++) battleAdvance(b, 1 / 60);
+    expect(b.t).toBeGreaterThan(0.9);
   });
 });

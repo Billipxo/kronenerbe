@@ -10,3 +10,5 @@ Ideen, die nicht in der Vorgabe stehen. Umsetzen nur nach Rückfrage.
 - **Bürger, die zwischen Haus und Arbeit laufen:** passt zu Etappe 6 (Lebendigkeit).
 - **Kampf-Wiederholung:** Den letzten Kampf noch einmal anschauen, da Kämpfe ohnehin gleich ablaufen, wenn man gleich eingreift.
 - **Truppen-Vorschläge:** Im Lagerfenster ein Knopf „Passende Truppen ausbilden“, der die Ziele nach den Kontern setzt.
+- **Chronik als Bild teilen:** Eine Dynastie mit Wappen und Zahlen als kleines Pixelbild speichern.
+- **Stammbaum:** Die Erben aller Dynastien als Baum mit Porträts, statt nur als Liste.

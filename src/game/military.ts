@@ -4,7 +4,7 @@
  */
 import { BUILDINGS } from './buildings';
 import { BLOCK, blockXY, frontierBlocks } from './land';
-import { researchById } from './research';
+import { allEffects, factor, sumPct } from './effects';
 import { hash, mulberry32 } from './rng';
 import { canAfford, castleLevel, citizens, give, pay, tileAt } from './sim';
 import type { StepEvents } from './sim';
@@ -50,6 +50,8 @@ export const ENEMIES: Record<EnemyType, FighterDef> = {
   bowman: { hp: 16, atk: 6, cls: 'ranged', ranged: true, row: 'back' },
   raider: { hp: 40, atk: 8, cls: 'cavalry', ranged: false, row: 'front' },
   captain: { hp: 180, atk: 16, cls: 'infantry', ranged: false, row: 'front', big: true },
+  /** Endboss der Banditen: der Räuberkönig. */
+  king: { hp: 900, atk: 26, cls: 'infantry', ranged: false, row: 'front', big: true },
 };
 
 export type AbilityId = 'shieldwall' | 'volley' | 'charge' | 'rally';
@@ -92,12 +94,7 @@ export const unitPower = (hp: number, atk: number) => Math.sqrt(hp * atk);
 /* ---------------- Boni ---------------- */
 
 export function armyPct(s: GameState, stat: 'atk' | 'hp' | 'train' | 'capacity' | 'cooldown' | 'xp'): number {
-  let p = 0;
-  for (const id of s.research.done) {
-    const e = researchById(id)?.effect;
-    if (e?.kind === 'army' && e.stat === stat) p += e.pct;
-  }
-  return p / 100;
+  return sumPct(s, (e) => (e.kind === 'army' && e.stat === stat ? e.pct : 0)) / 100;
 }
 
 export const RANK_XP = [0, 3, 8];
@@ -158,7 +155,8 @@ export function capacity(s: GameState, type: BuildingType): number {
 
 export function unitLocked(s: GameState, u: UnitType): boolean {
   const l = UNITS[u].unlock;
-  return !!l && s.settlement < l.settlement;
+  if (!l || s.settlement >= l.settlement) return false;
+  return !allEffects(s).some((e) => e.kind === 'unlock' && e.unit === u);
 }
 
 /** Soldaten, die in den Gebäuden dieser Art wohnen. */
@@ -394,7 +392,7 @@ export function spawnCamp(s: GameState): Camp | null {
   const spot = campSpot(s, rnd);
   if (!spot) return null;
   const first = s.threat.counter === 0;
-  const power = first ? 45 : realmThreat(s) * (0.85 + rnd() * 0.3);
+  const power = first ? 45 : realmThreat(s) * (0.85 + rnd() * 0.3) * factor(s, 'enemy');
   const traits: CampTrait[] = ['ambush', 'palisade', 'warcry'];
   const camp: Camp = {
     id: s.threat.counter + 1, ...spot,
@@ -410,6 +408,13 @@ export function spawnCamp(s: GameState): Camp | null {
 /** Bedrohung: neue Lager in Abständen. Offline höchstens eines je Abwesenheit. */
 export function updateThreat(s: GameState, offline: boolean, ev: StepEvents) {
   const t = s.threat;
+  if (s.settlement >= 3 && !t.boss) {
+    const c = spawnBoss(s);
+    if (c) {
+      t.boss = true;
+      ev.boss = c.id;
+    }
+  }
   if (s.simTime < t.nextAt || s.camps.length >= MAX_CAMPS) return;
   if (offline && t.offlineSpawned) return;
   const c = spawnCamp(s);
@@ -419,6 +424,25 @@ export function updateThreat(s: GameState, offline: boolean, ev: StepEvents) {
     ev.camp = c.id;
     if (offline) t.offlineSpawned = true;
   }
+}
+
+/* ---------------- Endboss ---------------- */
+
+/** Der Endboss ist etwa so stark wie ein Lager, aber deutlich größer (Faktor). */
+export const BOSS_FACTOR = 1.9;
+
+/** Das Lager des Räuberkönigs: erscheint, sobald das Reich Königreich ist, und wartet wie alle anderen. */
+export function spawnBoss(s: GameState): Camp | null {
+  const rnd = mulberry32(hash(s.seed, 911, s.threat.counter));
+  const spot = campSpot(s, rnd);
+  if (!spot) return null;
+  const power = realmThreat(s) * BOSS_FACTOR * factor(s, 'enemy');
+  const king = unitPower(ENEMIES.king.hp, ENEMIES.king.atk);
+  const units: Camp['units'] = [{ type: 'king', count: 1 }, ...campUnits(Math.max(60, power - king), rnd)];
+  const camp: Camp = { id: s.threat.counter + 1, ...spot, units, trait: null, spawnedAt: s.simTime, boss: true };
+  s.camps.push(camp);
+  s.threat.counter++;
+  return camp;
 }
 
 /* ---------------- Aufstellung und Kundschafter ---------------- */

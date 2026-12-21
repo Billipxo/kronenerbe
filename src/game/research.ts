@@ -9,7 +9,24 @@ export type Effect =
   | { kind: 'cost'; target: 'house' | 'upgrade' | 'land'; pct: number }
   | { kind: 'settlers'; pct: number }
   | { kind: 'advisor'; id: 'builder' | 'scribe' }
-  | { kind: 'army'; stat: 'atk' | 'hp' | 'train' | 'capacity' | 'cooldown' | 'xp'; pct: number };
+  | { kind: 'army'; stat: 'atk' | 'hp' | 'train' | 'capacity' | 'cooldown' | 'xp'; pct: number }
+  /* Etappe 4: Eigenschaften, Segen, Vermächtnis und Ereignisse */
+  | { kind: 'prodAll'; pct: number }
+  /** Zufriedenheit in Prozentpunkten (wirkt auf Produktion und Steuern). */
+  | { kind: 'happy'; pct: number }
+  | { kind: 'research'; pct: number }
+  | { kind: 'loot'; pct: number }
+  /** Stärke neuer Gegnerlager (positiv = stärker). */
+  | { kind: 'enemy'; pct: number }
+  | { kind: 'quest'; pct: number }
+  /** Baukosten aller Gebäude (positiv = billiger). */
+  | { kind: 'build'; pct: number }
+  | { kind: 'heroXp'; pct: number }
+  | { kind: 'offline'; hours: number }
+  | { kind: 'lives'; n: number }
+  /** Glück bei Segen: seltene und legendäre kommen öfter. */
+  | { kind: 'bless'; pct: number }
+  | { kind: 'unlock'; unit: 'sword' };
 
 export interface ResearchDef {
   id: string;

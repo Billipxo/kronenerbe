@@ -1,3 +1,4 @@
+import { maxLives } from '../game/dynasty';
 /** Kampfansicht: ein kleines Schlachtfeld im Pixel-Stil über der Karte. */
 import { abilityReady, battleAdvance, finishBattle, groupCount, resolveInstant, sideShare, useAbility } from '../game/battle';
 import type { Battle, BattleResult, BGroup } from '../game/battle';
@@ -26,17 +27,20 @@ export class BattleView {
   private bg: HTMLCanvasElement | null = null;
   private done = false;
   private pos = new Map<number, [number, number]>();
+  private initial = 0;
 
   constructor(private s: GameState, private b: Battle, private onEnd: (r: BattleResult) => void) {
     this.root = document.createElement('div');
     this.root.id = 'battle';
     this.root.innerHTML = `
       <canvas></canvas>
-      <div class="b-top panel"><div class="b-title">${T.battle.title}</div>
+      <div class="b-top panel"><div class="b-title">${b.boss ? T.battle.bossTitle : T.battle.title}</div>
         <div class="b-bars"><span class="own"><i></i></span><span class="time"></span><span class="foe"><i></i></span></div></div>
       <div class="b-bottom"><div class="b-abilities"></div>
         <div class="b-ctrl"><button class="btn" data-b="speed">1×</button><button class="btn" data-b="instant">${T.battle.instant}</button></div></div>
+      <div class="b-banner hidden"></div>
       <div class="b-result hidden"></div>`;
+    this.initial = b.groups.length;
     document.body.appendChild(this.root);
     this.canvas = this.root.querySelector('canvas')!;
     this.ctx = this.canvas.getContext('2d')!;
@@ -101,6 +105,10 @@ export class BattleView {
     (this.root.querySelector('.own i') as HTMLElement).style.width = `${Math.round(sideShare(b, 0) * 100)}%`;
     (this.root.querySelector('.foe i') as HTMLElement).style.width = `${Math.round(sideShare(b, 1) * 100)}%`;
     this.root.querySelector('.time')!.textContent = `${Math.floor(b.t)} s`;
+    const ban = this.root.querySelector('.b-banner') as HTMLElement;
+    const showBanner = !!b.banner && b.t - b.banner.at < 2.5 && !b.result;
+    if (showBanner) ban.textContent = T.battle.banners[b.banner!.key];
+    ban.classList.toggle('hidden', !showBanner);
     for (const a of b.abilities) {
       const btn = this.root.querySelector(`[data-b="ab:${a.id}"]`) as HTMLButtonElement | null;
       if (!btn) continue;
@@ -125,6 +133,8 @@ export class BattleView {
     const list = (c: Record<string, number | undefined>, names: Record<string, string>) =>
       Object.entries(c).filter(([, v]) => v).map(([k, v]) => `<li>${k in T.res ? img(resIcon(k as never)) : ''}<b>${v}</b> ${names[k] ?? k}</li>`).join('');
     const parts: string[] = [`<h2>${r.win ? T.battle.won : T.battle.lost}</h2>`];
+    if (r.ended) parts.push(`<p><b>${r.ended === 'victory' ? T.battle.bossWon : T.battle.fell}</b></p>`);
+    if (r.blessing) parts.push(`<p class="good"><b>${T.battle.blessing}</b></p>`);
     if (r.win) {
       parts.push(`<h3>${T.battle.loot}</h3><ul class="gains">${list(r.loot, T.res)}</ul>`);
       if (this.b.used) parts.push(`<p class="muted small">${T.battle.activeBonus(Math.min(3, this.b.used) * 10)}</p>`);
@@ -132,7 +142,7 @@ export class BattleView {
     } else {
       parts.push(`<p>${T.battle.lostInfo}</p>`);
       if (Object.keys(r.stolen).length) parts.push(`<h3>${T.battle.stolen}</h3><ul class="gains">${list(r.stolen, T.res)}</ul>`);
-      parts.push(`<p>${r.livesLost ? T.battle.lifeLost(this.s.lives) : T.battle.lastLife}</p>`);
+      if (r.livesLost && !r.ended) parts.push(`<p>${T.battle.lifeLost(this.s.lives, maxLives(this.s))}</p>`);
     }
     const lost = list(r.lost as Record<string, number>, T.units);
     if (lost) parts.push(`<h3>${T.battle.fallen}</h3><ul class="gains">${lost}</ul>`);
@@ -204,7 +214,13 @@ export class BattleView {
   private place(g: BGroup): [number, number] {
     const k = this.pos.get(g.id);
     if (k) return k;
-    const same = this.b.groups.filter((o) => o.side === g.side && o.row === g.row);
+    if (g.id >= this.initial) {
+      // Verstärkung des Räuberkönigs: stürmt von vorne heran
+      const p: [number, number] = [this.lw / 2 + 10, Math.round(this.lh * 0.58)];
+      this.pos.set(g.id, p);
+      return p;
+    }
+    const same = this.b.groups.filter((o) => o.side === g.side && o.row === g.row && o.id < this.initial);
     const i = same.indexOf(g);
     const top = Math.round(this.lh * 0.38), bottom = Math.round(this.lh * 0.78);
     const y = Math.round(top + ((i + 0.5) * (bottom - top)) / same.length);
@@ -229,6 +245,16 @@ export class BattleView {
     }
     for (const g of list) this.drawGroup(g, t);
     this.drawFx(t);
+    // Rauch beim Räuberkönig: graue Schwaden über deinen Schützen
+    if (b.boss && b.t < b.boss.smokeUntil) {
+      ctx.globalAlpha = 0.45;
+      ctx.fillStyle = PAL.s2;
+      for (let i = 0; i < 14; i++) {
+        const x = this.lw / 2 - 70 + ((i * 23 + t * 6) % 60), y = this.lh * 0.36 + ((i * 41) % (this.lh * 0.42));
+        ctx.fillRect(Math.round(x) * z, Math.round(y) * z, 10 * z, 5 * z);
+      }
+      ctx.globalAlpha = 1;
+    }
     // Ansporn: goldene Funken
     if ((b.until.rally ?? -1) > b.t) {
       ctx.fillStyle = PAL.y2;
@@ -276,7 +302,7 @@ export class BattleView {
     ctx.fillRect((bx + 0.5) * z, (by + 0.5) * z, Math.max(0, 15 * share) * z, 2 * z);
     ctx.font = `600 ${Math.max(10, 6 * z)}px 'Pixelify Sans', monospace`;
     ctx.textAlign = 'center';
-    const label = g.kind === 'hero' ? T.heroes[g.key as 'konrad'].name : String(n);
+    const label = g.kind === 'hero' ? T.heroes[g.key as 'konrad'].name : g.key === 'king' ? 'Grimmbart' : String(n);
     ctx.fillStyle = PAL.outline;
     ctx.fillText(label, x * z + 1, (by + 9) * z + 1);
     ctx.fillStyle = PAL.pl2;
@@ -288,13 +314,27 @@ export class BattleView {
     const { ctx, scale: z, b } = this;
     for (const f of b.fx) {
       const age = b.t - f.at;
-      const dur = f.kind === 'stone' ? 0.8 : f.kind === 'volley' ? 0.7 : 0.5;
+      const dur = f.kind === 'stone' ? 0.8 : f.kind === 'volley' ? 0.7 : f.kind === 'swing' ? 0.4 : 0.5;
       if (age < 0 || age > dur) continue;
       const from = b.groups[f.from], to = b.groups[f.to];
       if (!from || !to) continue;
       const k = age / dur;
       const [x0, y0] = this.place(from), [x1, y1] = this.place(to);
       let x: number, y: number;
+      if (f.kind === 'swing') {
+        // Kettenschwung: Kette vom König zum Ziel, dann ein Aufprall
+        const n = 8;
+        ctx.fillStyle = PAL.s1;
+        for (let i = 0; i <= n; i++) {
+          const q = (i / n) * Math.min(1, k * 2);
+          ctx.fillRect(Math.round(x0 + (x1 - x0) * q) * z, Math.round(y0 - 12 + (y1 - y0) * q - Math.sin(q * Math.PI) * 8) * z, z, z);
+        }
+        if (k > 0.5) {
+          ctx.fillStyle = PAL.pl2;
+          ctx.fillRect((x1 - 2) * z, (y1 - 12) * z, 4 * z, 4 * z);
+        }
+        continue;
+      }
       if (f.kind === 'volley') {
         x = x1 + ((f.to * 7 + Math.floor(k * 3)) % 9) - 4;
         y = y1 - 30 + k * 26;

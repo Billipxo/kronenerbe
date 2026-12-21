@@ -1,3 +1,4 @@
+import { factor } from './effects';
 import { BUILD_MENU, BUILDINGS } from './buildings';
 import { hash, mulberry32 } from './rng';
 import {
@@ -130,18 +131,26 @@ function makeQuest(s: GameState): Quest | null {
 }
 
 /** Abholen der Belohnung. Index -1 = Reichsauftrag. */
+/** Belohnung mit Boni (z. B. Eigenschaft „Großzügig“). */
+export function questReward(s: GameState, c: Cost): Cost {
+  const f = factor(s, 'quest');
+  const out: Cost = {};
+  for (const [k, v] of Object.entries(c)) out[k as keyof Cost] = Math.round((v ?? 0) * f);
+  return out;
+}
+
 export function claimQuest(s: GameState, index: number): boolean {
   if (index === -1) {
     const g = currentEmpire(s);
     if (!g || !questDone(s, g)) return false;
-    give(s, g.reward);
+    give(s, questReward(s, g.reward));
     s.quests.empire++;
     s.stats.questsDone++;
     return true;
   }
   const slot = s.quests.slots[index];
   if (!slot || !('quest' in slot) || !questDone(s, slot.quest)) return false;
-  give(s, slot.quest.reward);
+  give(s, questReward(s, slot.quest.reward));
   s.quests.slots[index] = { readyAt: s.simTime + QUEST_REFILL };
   s.stats.questsDone++;
   return true;

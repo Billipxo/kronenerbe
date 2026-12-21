@@ -6,6 +6,7 @@ import { registerSW } from 'virtual:pwa-register';
 import { catchUp } from './game/offline';
 import { randomSeed } from './game/rng';
 import { build, newGame, TICK, step } from './game/sim';
+import { nextDynasty } from './game/dynasty';
 import type { StepEvents } from './game/sim';
 import type { GameState } from './game/types';
 import { attachInput } from './input';
@@ -94,6 +95,12 @@ async function main() {
     onSelectionChange() {
       lastInput = performance.now();
     },
+    newDynasty() {
+      state = nextDynasty(state, randomSeed(), Date.now());
+      void save();
+      afterSwap();
+      ui.gate();
+    },
   });
 
   function afterSwap() {
@@ -122,13 +129,19 @@ async function main() {
 
   // Offline-Nachrechnung beim Start und beim Zurückkehren
   const resume = () => {
+    // Während der Erbenwahl und nach dem Ende läuft keine Zeit.
+    if (!state.heir || state.ended) {
+      state.lastSeen = Date.now();
+      ui.gate();
+      return;
+    }
     const rep = catchUp(state, Date.now());
     if (rep.awaySeconds >= 60) ui.away(rep);
     ui.render(true);
   };
   resume();
   if (brokenSave) ui.hint(T.brokenSave);
-  else if (!state.seenHints.includes('welcome')) {
+  else if (state.heir && !state.seenHints.includes('welcome')) {
     state.seenHints.push('welcome');
     ui.hint(T.hints.welcome);
   }
@@ -152,6 +165,11 @@ async function main() {
     if (ev.autoUpgrades) msgs.push(T.away.upgrades(ev.autoUpgrades));
     if (ev.camp) msgs.push(T.away.camp);
     if (ev.hero) msgs.push(T.away.hero(T.heroes[ev.hero as 'konrad'].name));
+    if (ev.event) msgs.push(T.dyn.eventNew(T.dyn.events[ev.event]?.title ?? ''));
+    if (ev.boss) {
+      r.sync(state);
+      ui.hint(T.dyn.bossAppears);
+    }
     const ready = !!ev.questsReady;
     if (ready && !questsWereReady) msgs.push(T.quests.ready);
     questsWereReady = ready;
@@ -173,6 +191,10 @@ async function main() {
     if (document.hidden) return;
     const wall = Date.now();
     if (wall < state.lastSeen) state.lastSeen = wall; // Uhr zurückgestellt
+    if (!state.heir || state.ended) {
+      state.lastSeen = wall;
+      ui.gate();
+    }
     const ticks = Math.floor((wall - state.lastSeen) / (TICK * 1000));
     if (ticks > 40) resume();
     else if (ticks > 0) {

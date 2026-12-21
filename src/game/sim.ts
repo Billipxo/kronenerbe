@@ -9,16 +9,19 @@ import { checkQuests, initialQuests } from './quests';
 import { brake, defaultFormation, FIRST_CAMP_AT, newArmy, newHero, trainTroops, unlockHeroes, updateThreat } from './military';
 import { RESEARCH, RESEARCH_CASTLE_LEVEL, researchById } from './research';
 import type { Effect } from './research';
+import { allEffects, factor } from './effects';
 import { emptyResources, NEEDS, RESOURCES } from './types';
-import type { Building, BuildingType, CitizenClass, Cost, GameState, Need, Resource, ResourceMap, Tile } from './types';
+import type { Building, BuildingType, CitizenClass, Cost, GameState, Meta, Need, Resource, ResourceMap, Tile } from './types';
+import { makeHeirs, newMeta } from './dynasty';
+import { FIRST_EVENT_AT, updateEvents } from './events';
 
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 /** Fester Takt der Simulation im laufenden Spiel (Sekunden). */
 export const TICK = 0.25;
 /** Berater handeln alle so viele Sekunden. */
 export const ADVISOR_INTERVAL = 30;
 
-export function newGame(seed: number, now: number): GameState {
+export function newGame(seed: number, now: number, meta: Meta = newMeta()): GameState {
   const o = START_OFFSET;
   return {
     version: SAVE_VERSION,
@@ -45,6 +48,25 @@ export function newGame(seed: number, now: number): GameState {
     quests: initialQuests(),
     advisors: { builder: { on: false, priority: ['house', 'farm', 'woodcutter', 'mill', 'bakery', 'fisher', 'quarry'] }, scribe: { on: false }, timer: 0 },
     ...militaryStart(),
+    ...dynastyStart(meta, seed),
+  };
+}
+
+/** Startwerte für Dynastie, Segen und Ereignisse (auch für die Migration). */
+export function dynastyStart(meta: Meta, seed: number) {
+  return {
+    meta,
+    heir: null,
+    heirChoices: makeHeirs(meta, seed),
+    blessings: [],
+    blessingOffers: [],
+    rerolls: 0,
+    activeTime: 0,
+    event: null,
+    eventAt: FIRST_EVENT_AT,
+    eventCounter: 0,
+    buffs: [],
+    ended: null,
   };
 }
 
@@ -58,11 +80,10 @@ export function militaryStart() {
     nextItemId: 1,
     forge: { weapons: 0, armor: 0, crafted: 0 },
     camps: [],
-    threat: { nextAt: FIRST_CAMP_AT, counter: 0, offlineSpawned: false },
+    threat: { nextAt: FIRST_CAMP_AT, counter: 0, offlineSpawned: false, boss: false },
     lives: 3,
     formation: defaultFormation(),
     formations: [null, null, null],
-    bestiary: {},
   };
 }
 
@@ -82,7 +103,7 @@ export function castleLevel(s: GameState): number {
 }
 
 function effects(s: GameState): Effect[] {
-  return s.research.done.map((id) => researchById(id)?.effect).filter(Boolean) as Effect[];
+  return allEffects(s);
 }
 
 export function hasAdvisor(s: GameState, id: 'builder' | 'scribe'): boolean {
@@ -148,7 +169,8 @@ export function satisfaction(s: GameState): number {
 
 /** Faktor auf Produktion und Steuern: 80 % bis 120 %. */
 export function happyFactor(s: GameState): number {
-  return 0.8 + 0.4 * satisfaction(s);
+  const bonus = effectPct(s, (e) => (e.kind === 'happy' ? e.pct : 0)) / 100;
+  return Math.max(0.5, 0.8 + 0.4 * (satisfaction(s) + bonus));
 }
 
 /** Ist dieses Haus von einem Gebäude versorgt, das das Bedürfnis erfüllt? */
@@ -224,7 +246,7 @@ export function neighborBonus(s: GameState, type: BuildingType, x: number, y: nu
 }
 
 function researchProd(s: GameState, type: BuildingType): number {
-  return effectPct(s, (e) => (e.kind === 'prod' && e.types.includes(type) ? e.pct : 0)) / 100;
+  return effectPct(s, (e) => (e.kind === 'prod' && e.types.includes(type) ? e.pct : e.kind === 'prodAll' && type !== 'castle' ? e.pct : 0)) / 100;
 }
 
 function levelFactor(b: Building) {
@@ -310,7 +332,8 @@ export function buildCost(s: GameState, type: BuildingType): Cost {
   const count = s.buildings.filter((b) => b.type === type).length;
   let f = (BUILDINGS[type].copyGrowth ?? COPY_GROWTH) ** count;
   if (type === 'house') f *= 1 - effectPct(s, (e) => (e.kind === 'cost' && e.target === 'house' ? e.pct : 0)) / 100;
-  return scaleCost(BUILDINGS[type].cost, f);
+  f *= 1 - effectPct(s, (e) => (e.kind === 'build' ? e.pct : 0)) / 100;
+  return scaleCost(BUILDINGS[type].cost, Math.max(0.2, f));
 }
 
 export function upgradeCost(b: Building, s?: GameState): Cost {
@@ -420,7 +443,7 @@ export function startResearch(s: GameState, id: string): ActionResult {
   if (p) return { ok: false, reason: p };
   const r = researchById(id);
   pay(s, r.cost);
-  s.research.current = { id, endsAt: s.simTime + r.time };
+  s.research.current = { id, endsAt: s.simTime + r.time / factor(s, 'research') };
   return { ok: true };
 }
 
@@ -508,6 +531,8 @@ export interface StepEvents {
   autoClaims?: number;
   camp?: number;
   hero?: string;
+  boss?: number;
+  event?: string;
 }
 
 /**
@@ -516,6 +541,7 @@ export interface StepEvents {
  * Offline (offline = true) passiert nur Gutes: Die Zufriedenheit sinkt nie.
  */
 export function step(s: GameState, dt: number, offline = false, ev: StepEvents = {}): ResourceMap {
+  if (s.ended) return emptyResources();
   const before = { ...s.resources };
   const limit = cap(s);
   // Produktion entlang der Ketten
@@ -590,6 +616,8 @@ export function step(s: GameState, dt: number, offline = false, ev: StepEvents =
   // Helden und Gegnerlager
   unlockHeroes(s, ev);
   updateThreat(s, offline, ev);
+  updateEvents(s, dt, offline, ev);
+  if (s.buffs.length && s.buffs[0].until <= s.simTime) s.buffs = s.buffs.filter((b) => b.until > s.simTime);
   // Aufträge
   checkQuests(s, ev);
   // Berater

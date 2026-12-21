@@ -1,3 +1,4 @@
+import { maxLives } from '../game/dynasty';
 import { BUILD_MENU, BUILDINGS } from '../game/buildings';
 import { BLOCK, blockOf, blockXY, isOwned, landBuyable } from '../game/land';
 import { claimQuest, currentEmpire, questDone, questProgress, questsUnlocked } from '../game/quests';
@@ -18,6 +19,13 @@ import { brake, scoutLevel, smithyLevel, totalSoldiers } from '../game/military'
 import { armyAction, armyModalHtml, campHtml, forgeHtml, livesHtml, trainingHtml } from './armyUi';
 import type { ArmyTab } from './armyUi';
 import { BattleView } from './battleView';
+import { abdicate, chooseBlessing, chooseHeir, buyLegacy, rerollBlessings } from '../game/dynasty';
+import { blessingById } from '../game/dynastyData';
+import { resolveEvent } from '../game/events';
+import { portraitUrl } from '../render/portraits';
+import {
+  blessingChoiceHtml, chronicleHtml, dynastyHtml, endHtml, eventHtml, heirChoiceHtml, legacyHtml, outcomeHtml,
+} from './dynastyUi';
 import { img, resIcon } from './icons';
 import { duration, fmt, fmtRate, T } from './texts';
 
@@ -32,6 +40,8 @@ export interface UiActions {
   lastSaved(): number;
   markHint(id: string): boolean;
   onSelectionChange(): void;
+  /** Nach dem Ende einer Dynastie: neuer Stand auf neuer Karte. */
+  newDynasty(): void;
 }
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -69,6 +79,11 @@ export class Ui {
       else if (chip.dataset.res === 'citizens') this.openRealm();
       else this.toast(chip.dataset.tip ?? '');
     });
+    this.statusEl.addEventListener('click', (e) => {
+      const p = (e.target as HTMLElement).closest('[data-pill]') as HTMLElement | null;
+      if (p?.dataset.pill === 'event') this.openEvent();
+      else if (p?.dataset.pill === 'bless') this.openBlessing();
+    });
     this.toolEl.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest('[data-tool]') as HTMLElement | null;
       if (!b) return;
@@ -78,6 +93,7 @@ export class Ui {
       else if (t === 'research') this.openResearch();
       else if (t === 'advisors') this.openAdvisors();
       else if (t === 'army') this.openArmy();
+      else if (t === 'dynasty') this.openDynasty();
     });
   }
 
@@ -241,6 +257,7 @@ export class Ui {
     const btn = (id: string, icon: string, label: string, badge = false) =>
       `<button class="tool" data-tool="${id}">${img(icon, 'ico big')}<span>${label}</span>${badge ? '<b class="badge">!</b>' : ''}</button>`;
     const items = [btn('quests', resIcon('scroll'), T.toolbar.quests, ready), btn('realm', resIcon('crown'), T.toolbar.realm)];
+    if (s.heir) items.push(btn('dynasty', portraitUrl(s.heir), T.dyn.toolbar, s.blessingOffers.length > 0));
     if (researchAvailable(s)) items.push(btn('research', resIcon('book'), T.toolbar.research));
     if (hasAdvisor(s, 'builder') || hasAdvisor(s, 'scribe')) items.push(btn('advisors', resIcon('advisor'), T.toolbar.advisors));
     if (s.camps.length || totalSoldiers(s) > 0 || s.buildings.some((b) => BUILDINGS[b.type].trains) || s.stats.battlesWon + s.stats.battlesLost > 0)
@@ -262,6 +279,8 @@ export class Ui {
     }
     if (s.expedition) parts.push(`${img(resIcon('citizens'))} ${T.land.underway(duration(s.expedition.endsAt - s.simTime))}`);
     if (s.camps.length) parts.push(`<span class="bad">${img(resIcon('camp'))} ${T.camp.brake(Math.round(brake(s) * 100))}</span>`);
+    if (s.event) parts.push(`<button class="pill" data-pill="event">${img(resIcon('scroll'))} ${T.dyn.eventPill}</button>`);
+    if (s.blessingOffers.length) parts.push(`<button class="pill" data-pill="bless">${img(resIcon('crown'))} ${T.dyn.chooseBlessing}</button>`);
     const html = parts.map((p) => `<div>${p}</div>`).join('');
     if (html !== this.statusEl.dataset.h) {
       this.statusEl.innerHTML = html;
@@ -291,7 +310,9 @@ export class Ui {
     else if (sh.kind === 'land') html = this.landHtml(s, sh.block);
     else if (sh.kind === 'camp') {
       const c = s.camps.find((q) => q.id === sh.id);
-      html = c ? `${this.header(T.camp.title, '', `<img class="thumb" src="${thumbUrl(this.r.campSprite().frames[0], 'camp')}" alt="">`)}${campHtml(s, c)}` : '';
+      html = c
+        ? `${this.header(c.boss ? T.dyn.bossCamp : T.camp.title, '', `<img class="thumb" src="${thumbUrl(this.r.campSprite(!!c.boss).frames[0], c.boss ? 'boss' : 'camp')}" alt="">`)}${campHtml(s, c)}`
+        : '';
     }
     else if (sh.kind === 'building') {
       const b = s.buildings.find((q) => q.id === sh.id);
@@ -423,7 +444,7 @@ export class Ui {
         }).join('')}<li class="${s.happy.food >= 0.8 ? 'good' : 'bad'}">${s.happy.food >= 0.8 ? '✓' : '✗'} ${T.needs.food}</li></ul>`);
       }
     }
-    if (b.type === 'castle') lines.push(`<p>${T.storage(fmt(cap(s)))}</p><p>${livesHtml(s)} ${T.army.lives(s.lives)}</p><p class="muted small">${T.army.livesInfo}</p>`);
+    if (b.type === 'castle') lines.push(`<p>${T.storage(fmt(cap(s)))}</p><p>${livesHtml(s)} ${T.army.lives(s.lives, maxLives(s))}</p><p class="muted small">${T.army.livesInfo}</p>`);
     if (d.serves) lines.push(`<p>${T.serves(T.needs[d.serves.need], d.serves.radius)}</p>`);
     if (d.workers) {
       const need = workersNeeded(s), have = Math.min(need, citizens(s));
@@ -555,7 +576,7 @@ export class Ui {
     (el as unknown as { _t: number })._t = window.setTimeout(() => el.classList.remove('show'), 2600);
   }
 
-  modal(html: string, onOpen?: (root: HTMLElement, close: () => void) => void) {
+  modal(html: string, onOpen?: (root: HTMLElement, close: () => void) => void, locked = false) {
     const root = $('#modal-root');
     const wrap = document.createElement('div');
     wrap.className = 'modal-wrap';
@@ -563,7 +584,7 @@ export class Ui {
     root.appendChild(wrap);
     const close = () => wrap.remove();
     wrap.addEventListener('click', (e) => {
-      if (e.target === wrap) close();
+      if (e.target === wrap && !locked) close();
       const a = (e.target as HTMLElement).closest('[data-act="mclose"]');
       if (a) close();
     });
@@ -778,14 +799,171 @@ export class Ui {
     this.clearSelection();
     this.battleOpen = true;
     document.body.classList.add('in-battle');
-    new BattleView(s, b, () => {
+    new BattleView(s, b, (r) => {
       this.battleOpen = false;
       document.body.classList.remove('in-battle');
       this.act.changed();
       this.render(true);
-      this.maybeHints();
+      if (r.ended) this.gate();
+      else if (r.blessing) this.openBlessing();
+      else this.maybeHints();
     });
     if (this.act.markHint('battle')) setTimeout(() => this.hint(T.hints.battle), 50);
+  }
+
+  /* ---------- Dynastien ---------- */
+
+  private gateEl: HTMLElement | null = null;
+
+  /** Erbenwahl oder Ende der Dynastie: Diese Fenster lassen sich nicht wegklicken. */
+  gate() {
+    const s = this.s;
+    if (this.gateEl?.isConnected || this.battleOpen) return;
+    if (s.ended) this.openEnd();
+    else if (!s.heir) this.openHeirs();
+  }
+
+  private lockedLive(fn: () => string, onClick: (el: HTMLElement, close: () => void) => void) {
+    const wrap = this.modal(`<div class="live"></div>`, undefined, true);
+    const el = wrap.querySelector('.live') as HTMLElement;
+    const paint = () => (el.innerHTML = fn());
+    paint();
+    const close = () => wrap.remove();
+    wrap.addEventListener('click', (e) => {
+      const t = (e.target as HTMLElement).closest('[data-d]') as HTMLElement | null;
+      if (t && !(t as HTMLButtonElement).disabled) {
+        onClick(t, close);
+        if (wrap.isConnected) paint();
+      }
+    });
+    this.gateEl = wrap;
+    return wrap;
+  }
+
+  openHeirs() {
+    this.lockedLive(() => heirChoiceHtml(this.s), (el, close) => {
+      if (el.dataset.d === 'legacy') this.openLegacy();
+      else if (el.dataset.d === 'heir' && chooseHeir(this.s, Number(el.dataset.i))) {
+        close();
+        this.gateEl = null;
+        this.s.lastSeen = Date.now();
+        this.act.changed();
+        this.render(true);
+        if (this.act.markHint('welcome')) this.hint(T.hints.welcome);
+        else if (this.act.markHint('heir')) this.hint(T.dyn.hints.heir);
+      }
+    });
+  }
+
+  openEnd() {
+    this.lockedLive(() => endHtml(this.s), (el, close) => {
+      if (el.dataset.d === 'toLegacy') {
+        close();
+        this.gateEl = null;
+        this.openLegacy(true);
+      }
+    });
+  }
+
+  openLegacy(locked = false) {
+    const fn = () => `<div class="sheet-head"><div class="ttl"><h2>${T.dyn.legacyTitle}</h2></div>
+      ${locked ? '' : `<button class="icon-btn" data-act="mclose" aria-label="${T.close}">${img(resIcon('close'), 'ico big')}</button>`}</div>${legacyHtml(this.s)}`;
+    const wrap = this.modal(`<div class="live"></div>`, undefined, locked);
+    const el = wrap.querySelector('.live') as HTMLElement;
+    el.innerHTML = fn();
+    if (locked) this.gateEl = wrap;
+    wrap.addEventListener('click', (e) => {
+      const t = (e.target as HTMLElement).closest('[data-d]') as HTMLElement | null;
+      if (!t || (t as HTMLButtonElement).disabled) return;
+      if (t.dataset.d === 'buy' && buyLegacy(this.s.meta, t.dataset.id!)) {
+        this.toast(T.dyn.legacyBought(T.dyn.legacy[t.dataset.id!]?.[0] ?? ''));
+        this.act.changed();
+      } else if (t.dataset.d === 'newDynasty') {
+        wrap.remove();
+        this.gateEl = null;
+        this.act.newDynasty();
+        return;
+      }
+      el.innerHTML = fn();
+    });
+  }
+
+  openDynasty() {
+    let confirm = false;
+    this.liveModal(T.dyn.dynastyTitle, () => dynastyHtml(this.s, confirm), () => undefined);
+    const wrap = this.live?.el.closest('.modal-wrap') as HTMLElement | null;
+    wrap?.addEventListener('click', (e) => {
+      const t = (e.target as HTMLElement).closest('[data-d]') as HTMLElement | null;
+      if (!t) return;
+      const d = t.dataset.d;
+      if (d === 'chronicle') this.openChronicle();
+      else if (d === 'legacy') this.openLegacy();
+      else if (d === 'openBless') this.openBlessing();
+      else if (d === 'abdicate') confirm = true;
+      else if (d === 'abdicateNo') confirm = false;
+      else if (d === 'abdicateYes') {
+        abdicate(this.s);
+        wrap.remove();
+        this.act.changed();
+        this.gate();
+        return;
+      }
+      if (this.live) {
+        const html = this.live.fn();
+        this.live.el.innerHTML = html;
+        this.live.last = html;
+      }
+    });
+    if (this.act.markHint('dynasty')) this.hint(T.dyn.hints.dynasty);
+  }
+
+  openChronicle() {
+    this.liveModal(T.dyn.chronicle, () => chronicleHtml(this.s), () => undefined);
+  }
+
+  openBlessing() {
+    if (!this.s.blessingOffers.length) return;
+    const wrap = this.modal(`<div class="live"></div>`);
+    const el = wrap.querySelector('.live') as HTMLElement;
+    el.innerHTML = blessingChoiceHtml(this.s);
+    wrap.addEventListener('click', (e) => {
+      const t = (e.target as HTMLElement).closest('[data-d]') as HTMLElement | null;
+      if (!t) return;
+      if (t.dataset.d === 'bless') {
+        const d = chooseBlessing(this.s, Number(t.dataset.i));
+        if (d) this.toast(T.dyn.blessingTaken(T.dyn.blessings[d.id]));
+        this.act.changed();
+        if (this.s.blessingOffers.length) el.innerHTML = blessingChoiceHtml(this.s);
+        else {
+          wrap.remove();
+          if (this.act.markHint('blessing')) this.hint(T.dyn.hints.blessing);
+          else this.maybeHints();
+        }
+      } else if (t.dataset.d === 'reroll' && rerollBlessings(this.s)) {
+        this.act.changed();
+        el.innerHTML = blessingChoiceHtml(this.s);
+      }
+    });
+  }
+
+  openEvent() {
+    if (!this.s.event) return;
+    const wrap = this.modal(`<div class="live"></div>`);
+    const el = wrap.querySelector('.live') as HTMLElement;
+    el.innerHTML = eventHtml(this.s);
+    wrap.addEventListener('click', (e) => {
+      const t = (e.target as HTMLElement).closest('[data-d="opt"]') as HTMLButtonElement | null;
+      if (!t || t.disabled) return;
+      const r = resolveEvent(this.s, Number(t.dataset.i));
+      if (!r) return;
+      this.act.changed();
+      const head = r.applied.chance !== undefined || (r.success === false) ? `<p><b>${r.success ? T.dyn.outcome.success : T.dyn.outcome.fail}</b></p>` : '';
+      const it = r.item ? `<p><b>${T.battle.itemFound}</b> ${T.itemName(r.item)}</p>` : '';
+      el.innerHTML = `${head || `<p><b>${T.dyn.outcome.done}</b></p>`}${outcomeHtml(this.s, { ...r.applied, cost: undefined, chance: undefined })}${it}
+        <div class="row"><button class="btn primary" data-act="mclose">${T.ok}</button></div>`;
+      if (r.applied.blessing) wrap.addEventListener('click', () => setTimeout(() => this.openBlessing(), 0), { once: true });
+    });
+    if (this.act.markHint('event')) this.hint(T.dyn.hints.event);
   }
 
   async openMenu() {
@@ -853,3 +1031,4 @@ function thumbUrl(c: HTMLCanvasElement, key: string) {
 }
 
 void researchById;
+void blessingById;

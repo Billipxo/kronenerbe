@@ -9,11 +9,21 @@ import {
 import type { AbilityId, UnitClass } from './military';
 import { hash, mulberry32 } from './rng';
 import { cap } from './sim';
+import { endDynasty, offerBlessing } from './dynasty';
+import { factor } from './effects';
 import { RESOURCES, UNIT_TYPES } from './types';
-import type { ArmyKey, Camp, Cost, EnemyType, Formation, GameState, HeroId, Item, Row, UnitType } from './types';
+import type { ArmyKey, Camp, Cost, EndReason, EnemyType, Formation, GameState, HeroId, Item, Row, UnitType } from './types';
 
 export const BATTLE_DT = 0.1;
 export const BATTLE_MAX = 90;
+/** Der Endboss kämpft in Phasen und darf länger dauern. */
+export const BOSS_MAX = 180;
+/** Endboss: Phase 2 unter 60 % (Verstärkung), Phase 3 unter 30 % (Raserei und Rauch). */
+export const BOSS_PHASES = [0.6, 0.3];
+export const BOSS_RAGE = 1.5;
+export const BOSS_SWING_EVERY = 12;
+export const SMOKE_TIME = 6;
+export const SMOKE = 0.4;
 export const MORALE = [0.65, 1.35];
 /** Wirkung der Fähigkeiten. */
 export const SHIELD = 0.65, CHARGE = 1.35, RALLY = 1.35;
@@ -43,7 +53,7 @@ export interface BGroup {
 }
 
 export interface Fx {
-  kind: 'arrow' | 'stone' | 'volley';
+  kind: 'arrow' | 'stone' | 'volley' | 'swing';
   from: number;
   to: number;
   at: number;
@@ -64,6 +74,13 @@ export interface Battle {
   cdFactor: number;
   /** Kriegsglück je Seite: macht den Ausgang nicht ganz vorhersehbar. */
   morale: [number, number];
+  maxT: number;
+  /** Noch nicht verrechnete Zeit aus kurzen Bildern. */
+  acc?: number;
+  /** Nur beim Endboss. */
+  boss: null | { king: number; phase: number; nextSwing: number; smokeUntil: number; summon: number };
+  /** Kurze Meldung in der Kampfansicht, z. B. „Der Räuberkönig ruft Verstärkung!“ */
+  banner: null | { key: 'summon' | 'rage' | 'swing'; at: number };
 }
 
 export const groupCount = (g: BGroup) => (g.pool <= 1e-6 ? 0 : Math.ceil(g.pool / g.hpPer - 1e-9));
@@ -102,10 +119,15 @@ export function createBattle(s: GameState, camp: Camp, f: Formation = s.formatio
     if (hero && !groups.some((g) => g.key === hero)) continue;
     abilities.push({ id, readyAt: 4 });
   }
+  const king = camp.boss ? groups.find((g) => g.key === 'king') : undefined;
+  const thugs = camp.units.find((u) => u.type === 'thug')?.count ?? 4;
   return {
     campId: camp.id, t: 0, groups, abilities, until: {}, trait: camp.trait, used: 0, result: null, fx: [], rnd,
     archersAtStart: f.join.archer ? s.army.archer.count : 0, cdFactor,
     morale: [MORALE[0] + rnd() * (MORALE[1] - MORALE[0]), MORALE[0] + rnd() * (MORALE[1] - MORALE[0])],
+    maxT: camp.boss ? BOSS_MAX : BATTLE_MAX,
+    boss: king ? { king: king.id, phase: 1, nextSwing: 8, smokeUntil: -1, summon: Math.max(4, Math.round(thugs * 0.8)) } : null,
+    banner: null,
   };
 }
 
@@ -155,8 +177,42 @@ export function useAbility(b: Battle, id: AbilityId): boolean {
 const active = (b: Battle, id: AbilityId) => (b.until[id] ?? -1) > b.t;
 
 /** Einen kleinen Schritt weiterrechnen. */
+function bossTick(b: Battle) {
+  const st = b.boss!;
+  const king = b.groups[st.king];
+  if (!alive(king)) return;
+  const share = king.pool / king.maxPool;
+  if (st.phase === 1 && share < BOSS_PHASES[0]) {
+    st.phase = 2;
+    const d = ENEMIES.thug;
+    b.groups.push({
+      id: b.groups.length, side: 1, key: 'thug', kind: 'enemy', cls: d.cls, ranged: false, big: false, row: 'front', hpPer: d.hp,
+      atk: d.atk, pool: d.hp * st.summon, maxPool: d.hp * st.summon, startCount: st.summon, target: -1, hitAt: -9, shotAt: -9, luck: 1,
+    });
+    b.banner = { key: 'summon', at: b.t };
+  }
+  if (st.phase === 2 && share < BOSS_PHASES[1]) {
+    st.phase = 3;
+    st.smokeUntil = b.t + SMOKE_TIME;
+    b.banner = { key: 'rage', at: b.t };
+  }
+  // Kettenschwung: trifft alle eigenen Gruppen in der vorderen Reihe
+  if (b.t >= st.nextSwing) {
+    st.nextSwing = b.t + BOSS_SWING_EVERY;
+    for (const g of b.groups) {
+      if (g.side !== 0 || !alive(g) || g.row !== 'front') continue;
+      const d = king.atk * 1.2 * (active(b, 'shieldwall') ? SHIELD : 1) * (st.phase === 3 ? BOSS_RAGE : 1);
+      g.pool = Math.max(0, g.pool - d);
+      g.hitAt = b.t;
+      b.fx.push({ kind: 'swing', from: king.id, to: g.id, at: b.t });
+    }
+    if (!b.banner || b.t - b.banner.at > 3) b.banner = { key: 'swing', at: b.t };
+  }
+}
+
 export function battleTick(b: Battle) {
   if (b.result) return;
+  if (b.boss) bossTick(b);
   const dmg = new Map<BGroup, number>();
   for (const g of b.groups) {
     if (!alive(g)) continue;
@@ -170,7 +226,9 @@ export function battleTick(b: Battle) {
     } else {
       if (b.trait === 'warcry') d *= 1.15;
       if (b.trait === 'ambush' && b.t < 10) d *= 1.4;
+      if (b.boss && g.id === b.boss.king && b.boss.phase === 3) d *= BOSS_RAGE;
     }
+    if (g.side === 0 && g.ranged && b.boss && b.t < b.boss.smokeUntil) d *= SMOKE;
     if (tgt.side === 0 && active(b, 'shieldwall')) d *= SHIELD;
     if (tgt.side === 1 && b.trait === 'palisade' && g.cls !== 'siege') d *= 0.75;
     dmg.set(tgt, (dmg.get(tgt) ?? 0) + d);
@@ -189,7 +247,7 @@ export function battleTick(b: Battle) {
   const foe = b.groups.filter((g) => g.side === 1);
   if (!foe.some(alive)) b.result = 'win';
   else if (!own.some(alive)) b.result = 'loss';
-  else if (b.t >= BATTLE_MAX) b.result = sideShare(b, 0) >= sideShare(b, 1) ? 'win' : 'loss';
+  else if (b.t >= b.maxT) b.result = sideShare(b, 0) >= sideShare(b, 1) ? 'win' : 'loss';
 }
 
 /** Verbliebener Anteil einer Seite (0..1). */
@@ -200,8 +258,12 @@ export function sideShare(b: Battle, side: 0 | 1): number {
 }
 
 export function battleAdvance(b: Battle, seconds: number) {
-  const n = Math.round(seconds / BATTLE_DT);
-  for (let i = 0; i < n && !b.result; i++) battleTick(b);
+  // Restzeit sammeln: bei 60 Bildern pro Sekunde ist ein Bild kürzer als ein Kampfschritt.
+  b.acc = (b.acc ?? 0) + seconds;
+  while (b.acc >= BATTLE_DT - 1e-9 && !b.result) {
+    b.acc -= BATTLE_DT;
+    battleTick(b);
+  }
 }
 
 /** Sofort auflösen: ohne Eingreifen bis zum Ende rechnen. */
@@ -224,6 +286,10 @@ export interface BattleResult {
   heroUps: HeroId[];
   livesLost: number;
   seconds: number;
+  /** Nach einem Sieg wartet ein Segen. */
+  blessing: boolean;
+  ended: EndReason | null;
+  boss: boolean;
 }
 
 export function lootFor(camp: Camp): Cost {
@@ -254,8 +320,12 @@ export function finishBattle(s: GameState, b: Battle): BattleResult {
   if (!b.result) resolveInstant(b);
   const camp = s.camps.find((c) => c.id === b.campId)!;
   const win = b.result === 'win';
-  const res: BattleResult = { win, loot: {}, stolen: {}, lost: {}, killed: {}, item: null, heroUps: [], livesLost: 0, seconds: Math.round(b.t) };
+  const res: BattleResult = {
+    win, loot: {}, stolen: {}, lost: {}, killed: {}, item: null, heroUps: [], livesLost: 0, seconds: Math.round(b.t),
+    blessing: false, ended: null, boss: !!camp.boss,
+  };
   const xpMul = 1 + armyPct(s, 'xp');
+  const heroMul = xpMul * factor(s, 'heroXp');
   for (const g of b.groups) {
     const left = groupCount(g);
     if (g.kind === 'unit') {
@@ -268,7 +338,7 @@ export function finishBattle(s: GameState, b: Battle): BattleResult {
     } else if (g.kind === 'hero') {
       const h = s.heroes.find((x) => x.id === g.key)!;
       const lvl = h.level;
-      giveHeroXp(h, (win ? 10 : 4) * xpMul);
+      giveHeroXp(h, (win ? 10 : 4) * heroMul);
       if (h.level > lvl) res.heroUps.push(h.id);
       if (!win) h.injuredUntil = s.simTime + INJURY_TIME;
     } else {
@@ -277,12 +347,12 @@ export function finishBattle(s: GameState, b: Battle): BattleResult {
     }
   }
   for (const u of camp.units) {
-    const e = (s.bestiary[u.type] ??= { seen: 0, defeated: 0 });
+    const e = (s.meta.bestiary[u.type] ??= { seen: 0, defeated: 0 });
     e.seen++;
     e.defeated += res.killed[u.type] ?? 0;
   }
   if (win) {
-    const bonus = 1 + 0.1 * Math.min(3, b.used);
+    const bonus = (1 + 0.1 * Math.min(3, b.used)) * factor(s, 'loot');
     const loot = lootFor(camp);
     for (const k of RESOURCES) if (loot[k]) loot[k] = Math.round(loot[k]! * bonus);
     res.loot = giveCapped(s, loot);
@@ -291,6 +361,13 @@ export function finishBattle(s: GameState, b: Battle): BattleResult {
     s.camps = s.camps.filter((c) => c.id !== camp.id);
     s.stats.battlesWon++;
     if (s.threat.nextAt < s.simTime) s.threat.nextAt = s.simTime + 1800;
+    if (camp.boss) {
+      endDynasty(s, 'victory');
+      res.ended = 'victory';
+    } else {
+      offerBlessing(s);
+      res.blessing = s.blessingOffers.length > 0;
+    }
   } else {
     for (const k of RESOURCES) {
       const v = Math.floor(s.resources[k] * STOLEN_SHARE);
@@ -299,14 +376,17 @@ export function finishBattle(s: GameState, b: Battle): BattleResult {
         res.stolen[k] = v;
       }
     }
-    // Die Burg verliert ein Leben. Bis die Dynastien kommen (Etappe 4), bleibt immer mindestens eines.
-    if (s.lives > 1) {
-      s.lives--;
-      res.livesLost = 1;
-    }
+    // Die Burg verliert ein Leben. Ist das letzte weg, endet die Dynastie.
+    s.lives--;
+    res.livesLost = 1;
     // Das Lager bleibt, aber geschwächt: Gefallene Banditen fehlen, höchstens die Hälfte.
     for (const u of camp.units) u.count = Math.max(Math.ceil(u.count / 2), u.count - (res.killed[u.type] ?? 0));
     s.stats.battlesLost++;
+    if (s.lives <= 0) {
+      s.lives = 0;
+      endDynasty(s, 'fall');
+      res.ended = 'fall';
+    }
   }
   return res;
 }

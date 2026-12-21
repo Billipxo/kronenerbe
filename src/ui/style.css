@@ -139,7 +139,7 @@ p { margin: 6px 0; line-height: 1.35; }
   width: 22px; height: 22px; display: grid; place-items: center; font-size: 14px;
 }
 #status {
-  position: fixed; right: 6px; bottom: calc(6px + var(--safe-b)); z-index: 5; padding: 7px 10px; font-size: 13px; max-width: 46vw;
+  position: fixed; right: 6px; bottom: calc(80px + var(--safe-b)); z-index: 5; padding: 7px 10px; font-size: 13px; max-width: 46vw;
 }
 #status div { display: flex; align-items: center; gap: 4px; }
 .bar { display: inline-block; height: 10px; min-width: 50px; flex: 1; background: var(--parch-d); border: 2px solid var(--outline); vertical-align: middle; }
@@ -235,3 +235,54 @@ ul.formation .n { flex: 1; }
 .b-result { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; background: rgba(42, 31, 23, 0.45); }
 .b-result .panel { width: min(440px, 100%); max-height: 86vh; overflow-y: auto; padding: 18px; }
 body.in-battle #toolbar, body.in-battle #status, body.in-battle #sheet { display: none; }
+
+/* ---------- Etappe 4: Dynastien ---------- */
+.b-banner { position: absolute; left: 50%; top: calc(96px + var(--safe-t)); transform: translateX(-50%); background: var(--outline); color: var(--gold);
+  font-family: var(--head); font-size: 18px; padding: 8px 14px; border: 3px solid var(--red); width: max-content; max-width: 88vw; text-align: center; }
+.pill { font: inherit; display: flex; align-items: center; gap: 4px; background: var(--gold); color: var(--ink); border: 2px solid var(--outline);
+  padding: 4px 8px; margin-top: 4px; font-weight: 700; cursor: pointer; pointer-events: auto; animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { filter: brightness(1.15); } }
+img.portrait { width: 72px; height: 78px; image-rendering: pixelated; flex: none; border: 2px solid var(--outline); }
+img.portrait.small { width: 48px; height: 52px; }
+img.portrait.big { width: 96px; height: 104px; }
+img.crest { width: 36px; height: 40px; image-rendering: pixelated; flex: none; }
+img.crest.big { width: 72px; height: 80px; }
+.tool img.ico.big[src^="data"] { image-rendering: pixelated; }
+.heirs { display: grid; gap: 10px; margin-top: 10px; }
+.heir { background: var(--parch-l); border: 2px solid var(--wood); padding: 10px; display: grid; gap: 6px; }
+.heir-head { display: flex; gap: 10px; align-items: center; }
+.heir-name { font-family: var(--head); font-size: 19px; }
+.trait { display: grid; gap: 1px; font-size: 14px; }
+.pro { color: var(--green); font-weight: 700; }
+.con { color: var(--red); }
+.blessings { display: grid; gap: 10px; margin: 10px 0; }
+.bless { font: inherit; text-align: left; display: grid; gap: 3px; padding: 12px; border: 3px solid var(--outline); background: var(--parch-l); cursor: pointer; }
+.bless b { font-family: var(--head); font-size: 18px; }
+.bless .rar { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: #6b5640; }
+.bless.r1 { background: #dfe8f6; border-color: var(--wood); box-shadow: inset 0 0 0 2px #5d8fd6; }
+.bless.r2 { background: #f8e9b8; box-shadow: inset 0 0 0 2px var(--gold); }
+.bless:active { transform: translateY(2px); }
+.blist { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 4px; }
+.blist li.r1 b { color: #27406e; }
+.blist li.r2 b { color: #a7802c; }
+.options { display: grid; gap: 8px; margin: 10px 0; }
+.option { font: inherit; text-align: left; display: grid; gap: 4px; padding: 10px 12px; border: 3px solid var(--outline); background: var(--parch-l); cursor: pointer; }
+.option > b { font-family: var(--head); font-size: 17px; }
+.option:disabled { opacity: 0.6; cursor: default; }
+.option .oc { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 14px; }
+.fame { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 2px; }
+.fame li { display: flex; justify-content: space-between; border-bottom: 1px dashed var(--parch-d); padding: 2px 0; }
+.fame li.sum { font-weight: 700; border-bottom: none; border-top: 2px solid var(--wood); padding-top: 4px; }
+.house-head { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
+.legacies { display: grid; gap: 6px; margin: 8px 0; }
+.legacy { display: flex; gap: 8px; align-items: center; justify-content: space-between; background: var(--parch-l); border: 2px solid var(--parch-d); padding: 8px; }
+.legacy.has { border-color: var(--gold); }
+.legacy .btn { flex: none; min-height: 40px; font-size: 14px; padding: 4px 10px; }
+.chron { display: flex; gap: 8px; align-items: flex-start; padding: 8px 0; border-bottom: 1px dashed var(--parch-d); }
+.chron.victory b { color: #a7802c; }
+.end { text-align: center; }
+.end .fame { text-align: left; }
+.end-crest { display: flex; justify-content: center; gap: 12px; align-items: center; margin-bottom: 8px; }
+.end.victory h2 { color: #a7802c; }
+.btn.danger { background: var(--red); box-shadow: inset 0 -3px 0 #7a2e25, inset 0 2px 0 #c9643f; }
+.big-title { font-family: var(--head); font-size: 20px; }

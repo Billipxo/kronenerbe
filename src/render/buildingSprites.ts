@@ -793,3 +793,52 @@ export function campSprite(): BuildingSprite {
   }
   return { frames, ax: cx, ay: cy, smoke };
 }
+
+/** Lager des Räuberkönigs: größer, mit Prunkzelt, zwei Feuern und Kronenbanner. */
+export function bossCampSprite(): BuildingSprite {
+  const W = 56, H = 64, cx = 28, cy = H - 12;
+  const smoke: Pt[] = [];
+  const frames: HTMLCanvasElement[] = [];
+  for (let f = 0; f < 3; f++) {
+    const p = new Px(W, H);
+    const P = isoP(cx, cy);
+    const c: Ctx = { p, P, smoke: f === 0 ? smoke : [], cx, cy };
+    // Palisade rundum hinten
+    for (let i = 0; i < 9; i++) {
+      const [sx, sy] = P(-9 + i * 2, -9);
+      p.rect(sx, sy - 9, 2, 9, i % 2 ? 't0' : 't1');
+      p.set(sx, sy - 10, 't2');
+    }
+    for (let i = 0; i < 5; i++) {
+      const [sx, sy] = P(-9, -7 + i * 2);
+      p.rect(sx, sy - 8, 2, 8, i % 2 ? 't0' : 't1');
+    }
+    // Prunkzelt
+    p.poly([P(-6, 5), P(5, 5), P(0, 0, 16)], 'r1');
+    p.poly([P(5, 5), P(5, -6), P(0, 0, 16)], 'r0');
+    for (const z of [5, 10]) {
+      const [a0, a1] = [P(-5, 5, z * 0.3), P(5, 5, z * 0.3)];
+      p.line(a0, a1, 'y1');
+    }
+    const [dx, dy] = P(-0.5, 5);
+    p.rect(dx - 2, dy - 6, 4, 6, 'outline');
+    p.set(dx, dy - 7, 'y2');
+    const [tx, ty] = P(0, 0, 16);
+    p.rect(tx, ty - 6, 1, 6, 't0');
+    p.rect(tx + 1, ty - 6, 4, 3, 'y1');
+    // Zwei Feuer
+    for (const [ox, oy] of [[6, 7], [-7, 6]] as [number, number][]) {
+      const [fx, fy] = P(ox, oy);
+      p.rect(fx - 3, fy - 1, 6, 1, 't0');
+      p.set(fx - 1, fy - 2 - (f % 2), 'a1'); p.set(fx, fy - 3 - ((f + 1) % 2), 'a2'); p.set(fx + 1, fy - 2, 'a1');
+      p.set(fx, fy - 2, 'y2');
+      c.smoke.push([fx - cx, fy - 4 - cy]);
+    }
+    // Banner mit Krone
+    flag(c, P(-8, 7, 2), f, 'r0', 'y1');
+    crate(c, 7, -3);
+    crate(c, 8, 0);
+    frames.push(p.outline().c);
+  }
+  return { frames, ax: cx, ay: cy, smoke };
+}

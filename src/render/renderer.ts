@@ -3,7 +3,7 @@ import { BLOCK, blockXY, isOwned } from '../game/land';
 import { tileAt } from '../game/sim';
 import type { BuildingType, GameState } from '../game/types';
 import type { BuildingSprite } from './buildingSprites';
-import { buildingSprite, campSprite } from './buildingSprites';
+import { bossCampSprite, buildingSprite, campSprite } from './buildingSprites';
 import type { Decor, Ground } from './island';
 import { buildDecor, buildGhost, buildGround, Flora, local, ownedBounds, tileTop, worldToTile } from './island';
 import { PAL } from './palette';
@@ -60,9 +60,11 @@ export class Renderer {
     return s;
   }
 
-  campSprite(): BuildingSprite {
+  campSprite(boss = false): BuildingSprite {
+    if (boss) return (this.bossSp ??= bossCampSprite());
     return (this.campSp ??= campSprite());
   }
+  private bossSp?: BuildingSprite;
 
   /** Neu aufbauen, wenn sich Karte oder Gebäude geändert haben. */
   sync(s: GameState) {
@@ -198,9 +200,8 @@ export class Renderer {
       items.push({ y: wy + 0.1, draw: () => ctx.drawImage(sp.frames[frame], wx - sp.ax, wy - sp.ay) });
     }
     if (s.camps.length) {
-      this.campSp ??= campSprite();
-      const sp = this.campSp;
       for (const c of s.camps) {
+        const sp = this.campSprite(!!c.boss);
         const [wx, wy] = local(c.x, c.y, 0, 0);
         const frame = Math.floor(t * 4 + c.id) % sp.frames.length;
         items.push({ y: wy + 0.1, draw: () => ctx.drawImage(sp.frames[frame], wx - sp.ax, wy - sp.ay) });
@@ -359,10 +360,9 @@ export class Renderer {
         const [wx, wy] = local(b.x, b.y, 0, 0);
         for (const [dx, dy] of sp.smoke) this.smoke.push({ x: wx + dx, y: wy + dy, age: 0, life: 2.5 + Math.random(), drift: 2 + Math.random() * 2 });
       }
-      if (this.campSp)
-        for (const c of s.camps) {
+      for (const c of s.camps) {
           const [wx, wy] = local(c.x, c.y, 0, 0);
-          for (const [dx, dy] of this.campSp.smoke) this.smoke.push({ x: wx + dx, y: wy + dy, age: 0, life: 2 + Math.random(), drift: 2 + Math.random() * 2 });
+          for (const [dx, dy] of this.campSprite(!!c.boss).smoke) this.smoke.push({ x: wx + dx, y: wy + dy, age: 0, life: 2 + Math.random(), drift: 2 + Math.random() * 2 });
         }
     }
     for (const p of this.smoke) {
