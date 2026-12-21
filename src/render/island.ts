@@ -2,11 +2,12 @@ import { hash } from '../game/rng';
 import { blockOf, BLOCK, blockXY, frontierBlocks, isOwned } from '../game/land';
 import { buildingAt, tileAt } from '../game/sim';
 import type { GameState } from '../game/types';
+import { biomeOf, seasonAt } from '../game/world';
 import type { Col } from './palette';
 import { PAL } from './palette';
 import { Px } from './pixel';
 import type { Sprite } from './vegetation';
-import { bush, flower, grassTuft, leafTree, lily, mushroom, pineTree, reeds, rock } from './vegetation';
+import { bush, cactus, cattail, deadTree, dryBush, flower, grassTuft, iceChunk, leafTree, lily, mesa, mushroom, palm, pineTree, reeds, rock, snowdrift, swampTree } from './vegetation';
 
 export const TILE_W = 32;
 export const TILE_H = 16;
@@ -46,7 +47,7 @@ const isWater = (s: GameState, x: number, y: number, river: boolean) => {
   return t.terrain === 'water';
 };
 
-function groundColor(s: GameState, tx: number, ty: number, lx: number, ly: number, px: number, py: number): Col {
+function baseGroundColor(s: GameState, tx: number, ty: number, lx: number, ly: number, px: number, py: number): Col {
   const t = tileAt(s, tx, ty)!;
   const n = hash(s.seed, tx, ty, px, py) % 100;
   switch (t.terrain) {
@@ -82,8 +83,36 @@ function groundColor(s: GameState, tx: number, ty: number, lx: number, ly: numbe
   }
 }
 
+/**
+ * Aussehen des Bodens: die Landschaft, im Winter (außer in der Wüste) verschneit.
+ * Die Grundfarben der Wiese werden je Aussehen auf andere Farben abgebildet.
+ */
+export type Look = 'meadow' | 'desert' | 'snow' | 'swamp';
+export function groundLook(s: GameState): Look {
+  const b = biomeOf(s);
+  if (b !== 'desert' && seasonAt(s) === 'winter') return 'snow';
+  return b;
+}
+const REMAP: Record<Look, Partial<Record<Col, Col>>> = {
+  meadow: {},
+  desert: { g0: 'd0', g1: 'd1', g2: 'd2', g3: 'd3', f0: 'g0', f1: 'd1', f2: 'd2' },
+  snow: { g0: 'n0', g1: 'n1', g2: 'n2', g3: 'n3', f0: 'n0', f1: 'n1', f2: 'n2', e1: 'n0', s2: 'n2', s3: 'n3' },
+  swamp: { g0: 'm0', g1: 'm1', g2: 'm2', g3: 'g1', f0: 'm0', f1: 'f0', f2: 'm2', w0: 'q0', w1: 'q1', w2: 'q1', e3: 'm2' },
+};
+let lookNow: Look = 'meadow';
+function groundColor(s: GameState, tx: number, ty: number, lx: number, ly: number, px: number, py: number): Col {
+  const c = baseGroundColor(s, tx, ty, lx, ly, px, py);
+  const t = tileAt(s, tx, ty)!;
+  // Oasen in der Wüste bleiben grün
+  if (lookNow === 'desert' && t.terrain === 'fertile') return c;
+  // Fließendes Wasser friert nicht ein
+  if (lookNow === 'snow' && t.terrain === 'water' && (c[0] === 'w' || c === 'foam')) return c;
+  return REMAP[lookNow][c] ?? c;
+}
+
 /** Zeichnet Boden und Erdseiten der Insel in eine Leinwand (ändert sich nur, wenn die Insel wächst). */
 export function buildGround(s: GameState): Ground {
+  lookNow = groundLook(s);
   const N = s.size;
   const w = N * 32 + PAD * 2;
   const h = N * 16 + MAX_DEPTH + PAD * 2;
@@ -137,7 +166,8 @@ export function buildGround(s: GameState): Ground {
       if (y >= h) break;
       const n = hash(s.seed, cx, y) % 100;
       let col: Col;
-      if (k <= 2 + drip) col = k === 1 ? (right ? 'g2' : 'g1') : right ? 'g1' : 'g0';
+      if (k <= 2 + drip) col = REMAP[lookNow][k === 1 ? (right ? 'g2' : 'g1') : right ? 'g1' : 'g0']! ?? (k === 1 ? (right ? 'g2' : 'g1') : right ? 'g1' : 'g0');
+      else if (lookNow === 'desert' && k > 2 + drip) col = (hash(s.seed, cx, y, 3) % 100) < 50 ? (right ? 'd2' : 'd1') : right ? 'd1' : 'd0';
       else if (k > dp - 3) col = 'e0';
       else {
         const band = Math.floor((k + (hash(s.seed, Math.floor(cx / 4), 9) % 3)) / 6) % 2;
@@ -215,9 +245,22 @@ export class Flora {
   reed = reeds();
   lily = lily();
   mushroom = mushroom();
+  /* Etappe 6 */
+  palms = Array.from({ length: 6 }, (_, i) => palm(900 + i));
+  cacti = Array.from({ length: 5 }, (_, i) => cactus(950 + i));
+  dry = Array.from({ length: 4 }, (_, i) => dryBush(980 + i));
+  mesas = Array.from({ length: 3 }, (_, i) => mesa(990 + i));
+  snowPine = Array.from({ length: 8 }, (_, i) => pineTree(400 + i, true));
+  drifts = Array.from({ length: 4 }, (_, i) => snowdrift(1010 + i));
+  ice = Array.from({ length: 3 }, (_, i) => iceChunk(1020 + i));
+  swampTrees = Array.from({ length: 6 }, (_, i) => swampTree(1030 + i));
+  dead = Array.from({ length: 3 }, (_, i) => deadTree(1040 + i));
+  cattail = cattail();
 }
 
 export function buildDecor(s: GameState, f: Flora): Decor[] {
+  const look = groundLook(s);
+  const biome = biomeOf(s);
   const out: Decor[] = [];
   const N = s.size;
   const pick = <T>(arr: T[], h: number) => arr[h % arr.length];
@@ -228,7 +271,7 @@ export function buildDecor(s: GameState, f: Flora): Decor[] {
       const H = (i: number, j = 0) => hash(s.seed, tx, ty, i, j);
       const add = (sprite: Sprite, lx: number, ly: number, sway = false) => {
         const [wx, wy] = local(tx, ty, lx, ly);
-        out.push({ sprite, wx: Math.round(wx), wy: Math.round(wy), sway, phase: (H(99) % 628) / 100 });
+        out.push({ sprite, wx: Math.round(wx), wy: Math.round(wy), sway: sway && sprite.frames.length > 1, phase: (H(99) % 628) / 100 });
       };
       const rpos = (i: number, r = 6): [number, number] => [((H(i, 1) % 1000) / 1000) * 2 * r - r, ((H(i, 2) % 1000) / 1000) * 2 * r - r];
       switch (t.terrain) {
@@ -238,17 +281,24 @@ export function buildDecor(s: GameState, f: Flora): Decor[] {
           for (let i = 0; i < count; i++) {
             const [lx, ly] = spots[i];
             const r = H(10, i) % 100;
-            const tree = r < 50 ? pick(f.oak, H(11, i)) : r < 76 ? pick(f.pine, H(11, i)) : r < 90 ? pick(f.birch, H(11, i)) : pick(f.autumn, H(11, i));
+            const h = H(11, i);
+            const tree =
+              biome === 'desert' ? (r < 70 ? pick(f.palms, h) : pick(f.cacti, h))
+              : biome === 'swamp' ? (r < 65 ? pick(f.swampTrees, h) : r < 85 ? pick(f.dead, h) : pick(f.pine, h))
+              : look === 'snow' ? (r < 75 ? pick(f.snowPine, h) : r < 90 ? pick(f.dead, h) : pick(f.birch, h))
+              : r < 50 ? pick(f.oak, h) : r < 76 ? pick(f.pine, h) : r < 90 ? pick(f.birch, h) : pick(f.autumn, h);
             add(tree, lx + ((H(12, i) % 3) - 1), ly + ((H(13, i) % 3) - 1), true);
           }
-          if (H(2) % 2) add(pick(f.bushes, H(3)), ...rpos(4, 5));
+          if (biome === 'desert') { add(pick(f.dry, H(3)), ...rpos(4, 5)); break; }
+          if (look === 'snow') { add(pick(f.drifts, H(3)), ...rpos(4, 5)); break; }
+          if (H(2) % 2) add(biome === 'swamp' ? f.cattail : pick(f.bushes, H(3)), ...rpos(4, 5));
           if (H(5) % 3 === 0) add(f.mushroom, ...rpos(6, 5));
-          for (let i = 0; i < 2; i++) add(pick(f.flowers, H(7, i)), ...rpos(20 + i, 6));
+          if (biome !== 'swamp') for (let i = 0; i < 2; i++) add(pick(f.flowers, H(7, i)), ...rpos(20 + i, 6));
           break;
         }
         case 'mountain':
-          add(pick(f.rocksBig, H(1)), 0, 0);
-          add(pick(f.rocksSmall, H(2)), ...rpos(3, 6));
+          add(biome === 'desert' ? pick(f.mesas, H(1)) : pick(f.rocksBig, H(1)), 0, 0);
+          add(look === 'snow' ? pick(f.drifts, H(2)) : pick(f.rocksSmall, H(2)), ...rpos(3, 6));
           break;
         case 'water': {
           if (!t.river) for (let i = 0; i < 3; i++) add(f.lily, ...rpos(30 + i, 3.5));
@@ -262,14 +312,35 @@ export function buildDecor(s: GameState, f: Flora): Decor[] {
           ];
           for (const [dx, dy, lx, ly] of banks) {
             const n = tileAt(s, tx + dx, ty + dy);
-            if (n && n.terrain !== 'water' && H(40, dx * 3 + dy) % 2 === 0) {
+            if (n && n.terrain !== 'water' && H(40, dx * 3 + dy) % (biome === 'swamp' ? 1 : 2) === 0) {
               const off = ((H(41, dx * 3 + dy) % 9) - 4) * 0.8;
-              add(f.reed, lx + (dy ? off : 0), ly + (dx ? off : 0));
+              const deco = look === 'snow' ? pick(f.ice, H(42, dx)) : biome === 'swamp' && H(43, dy) % 2 ? f.cattail : biome === 'desert' ? pick(f.palms, H(44, dx + dy)) : f.reed;
+              add(deco, lx + (dy ? off : 0), ly + (dx ? off : 0), deco !== f.reed && deco !== f.cattail && biome === 'desert');
             }
           }
           break;
         }
         default: {
+          if (biome === 'desert' && t.terrain !== 'fertile') {
+            for (let i = 0; i < 2; i++) { const [lx, ly] = rpos(60 + i, 6.5); if (!(t.path && Math.abs(lx) < 3)) add(pick(f.dry, H(61, i)), lx, ly); }
+            if (!t.path && H(70) % 100 < 14) add(pick(f.cacti, H(71)), ...rpos(72, 4));
+            else if (!t.path && H(70) % 100 < 22) add(pick(f.rocksSmall, H(73)), ...rpos(74, 5));
+            break;
+          }
+          if (look === 'snow') {
+            if (!t.path && H(70) % 100 < 30) add(pick(f.drifts, H(71)), ...rpos(72, 5));
+            else if (!t.path && H(70) % 100 < 40) add(pick(f.snowPine, H(76)), ...rpos(77, 4), true);
+            else if (!t.path && H(70) % 100 < 46) add(pick(f.rocksSmall, H(73)), ...rpos(74, 5));
+            break;
+          }
+          if (biome === 'swamp') {
+            for (let i = 0; i < 3; i++) { const [lx, ly] = rpos(60 + i, 6.5); if (!(t.path && Math.abs(lx) < 3)) add(pick(f.tufts, H(61, i)), lx, ly); }
+            const r = H(70) % 100;
+            if (!t.path && r < 18) add(f.cattail, ...rpos(72, 5));
+            else if (!t.path && r < 26) add(f.mushroom, ...rpos(74, 5));
+            else if (!t.path && r < 32) add(pick(f.swampTrees, H(76)), ...rpos(77, 4), true);
+            break;
+          }
           const fertile = t.terrain === 'fertile';
           const nf = fertile ? 2 : 4 + (H(1) % 4);
           for (let i = 0; i < nf; i++) {
@@ -295,6 +366,7 @@ export function buildDecor(s: GameState, f: Flora): Decor[] {
 
 /** Angrenzende Gebiete als blasse Vorschau (ohne Erdseiten und Pflanzen). */
 export function buildGhost(s: GameState): Ground {
+  lookNow = groundLook(s);
   const N = s.size;
   const w = N * 32 + PAD * 2;
   const h = N * 16 + PAD * 2;

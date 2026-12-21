@@ -2,6 +2,7 @@
  * Die vier Spielwege (Etappe 5): Meisterschaft, Markt und Karawanen, Tribut, Landkauf, Eroberung,
  * Zauber und verfluchtes Land. Reine Spiellogik ohne Darstellung.
  */
+import { STORM_CARAVAN, weatherAt, worldClock } from './world';
 import { BUILDINGS, WONDERS } from './buildings';
 import { allEffects } from './effects';
 import { BLOCKS, blockXY, landBuyable, startBlocks } from './land';
@@ -229,8 +230,15 @@ export function sendCaravan(s: GameState, route: number, r: Resource, capValue: 
 }
 
 /** Heimgekehrte Karawanen zahlen aus (auch offline: dort passiert nur Gutes). */
+const lastCaravanT = new WeakMap<GameState, number>();
 export function updateCaravans(s: GameState, capValue: number): number {
   let gold = 0;
+  // Sturm: Karawanen kommen nur halb so schnell voran (die Ankunft rückt nach hinten)
+  if (worldClock.on && weatherAt(s) === 'storm' && lastCaravanT.has(s)) {
+    const dt = s.simTime - lastCaravanT.get(s)!;
+    if (dt > 0) for (const c of s.caravans) c.endsAt += dt * (1 - STORM_CARAVAN);
+  }
+  lastCaravanT.set(s, s.simTime);
   for (const c of s.caravans) {
     if (c.endsAt > s.simTime) continue;
     gold += c.gold;

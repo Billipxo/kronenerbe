@@ -1,6 +1,7 @@
 import { hash, mulberry32 } from './rng';
 import { generateMap, START_SIZE } from './map';
 import type { Cost, GameState, Tile } from './types';
+import type { Biome } from './world';
 
 /** Die Welt ist 32 × 32 Felder groß und in Gebiete aus 4 × 4 Feldern geteilt. */
 export const WORLD_SIZE = 32;
@@ -36,11 +37,19 @@ function valueNoise(seed: number, x: number, y: number, scale: number): number {
   return a + (b - a) * sy;
 }
 
+/** Schwellen für Berg, See und Wald je Landschaft: Wüste mit wenig Wald und kleinen Oasen, Schnee mit viel Berg, Sumpf mit viel Wasser. */
+const TERRAIN_LIMITS: Record<Biome, [number, number, number]> = {
+  meadow: [0.7, 0.13, 0.6],
+  desert: [0.62, 0.07, 0.74],
+  snow: [0.62, 0.1, 0.52],
+  swamp: [0.78, 0.25, 0.56],
+};
+
 /**
  * Erzeugt die ganze Welt aus einem Seed. Die Mitte ist genau die Start-Insel aus Etappe 1,
  * der Fluss läuft von dort weiter bis an beide Weltränder.
  */
-export function generateWorld(seed: number): Tile[] {
+export function generateWorld(seed: number, biome: Biome = 'meadow'): Tile[] {
   const N = WORLD_SIZE;
   const tiles: Tile[] = Array.from({ length: N * N }, () => ({ terrain: 'meadow' as const }));
   const at = (x: number, y: number) => tiles[y * N + x];
@@ -56,9 +65,10 @@ export function generateWorld(seed: number): Tile[] {
       const rock = valueNoise(seed + 3, x, y, 5) * 0.8 + valueNoise(seed + 4, x, y, 2.2) * 0.2;
       const lake = valueNoise(seed + 5, x, y, 4);
       const t = at(x, y);
-      if (rock > 0.7) t.terrain = 'mountain';
-      else if (lake < 0.13) t.terrain = 'water';
-      else if (forest > 0.6) t.terrain = 'forest';
+      const [rockAt, lakeAt, forestAt] = TERRAIN_LIMITS[biome];
+      if (rock > rockAt) t.terrain = 'mountain';
+      else if (lake < lakeAt) t.terrain = 'water';
+      else if (forest > forestAt) t.terrain = 'forest';
     }
 
   // Start-Insel einsetzen

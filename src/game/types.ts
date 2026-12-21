@@ -1,4 +1,5 @@
 import type { Effect } from './research';
+import type { Biome, Faction } from './world';
 
 export const RESOURCES = ['wood', 'stone', 'wheat', 'fish', 'flour', 'bread', 'ore', 'iron', 'weapons', 'armor', 'gold', 'mana'] as const;
 export type Resource = (typeof RESOURCES)[number];
@@ -192,6 +193,11 @@ export interface GameState {
   market: Partial<Record<Resource, number>>;
   /** Neue Meisterschaftsstufen, die die Oberfläche noch melden soll. */
   masteryUps?: { path: Path; level: number }[];
+  /* Etappe 6: Welt und Atmosphäre */
+  /** Landschaft und Gegnerfraktion dieser Dynastie. */
+  world: { biome: Biome; faction: Faction };
+  /** Gewählte Herausforderungen (IDs); nur vor der Erbenwahl änderbar. */
+  challenges: string[];
 }
 
 export interface Caravan {

@@ -7,6 +7,7 @@ import { blockOf, generateWorld, isOwned, landBuyable, landCostBase, landTimeBas
 import { CASTLE_POS, NEIGHBORS4, WELL_POS } from './map';
 import { checkQuests, initialQuests } from './quests';
 import { brake, defaultFormation, FIRST_CAMP_AT, newArmy, newHero, trainTroops, unlockHeroes, updateThreat } from './military';
+import { HEAT_WOOD, pickBiome, pickFaction, seasonAt, WINTER_FOOD, worldClock } from './world';
 import { BRANCH_PATH, RESEARCH, RESEARCH_CASTLE_LEVEL, researchById } from './research';
 import type { Branch } from './research';
 import { decayMarket, gainMastery, hasMarket, masteryLevel, pickCursed, updateCaravans } from './paths';
@@ -17,7 +18,7 @@ import type { Building, BuildingType, CitizenClass, Cost, GameState, Meta, Need,
 import { makeHeirs, maxLives, newMeta } from './dynasty';
 import { FIRST_EVENT_AT, updateEvents } from './events';
 
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 /** Fester Takt der Simulation im laufenden Spiel (Sekunden). */
 export const TICK = 0.25;
 /** Berater handeln alle so viele Sekunden. */
@@ -25,11 +26,12 @@ export const ADVISOR_INTERVAL = 30;
 
 export function newGame(seed: number, now: number, meta: Meta = newMeta()): GameState {
   const o = START_OFFSET;
+  const world = { biome: pickBiome(seed, meta.dynasty), faction: pickFaction(seed, meta.dynasty) };
   return {
     version: SAVE_VERSION,
     seed,
     size: WORLD_SIZE,
-    tiles: generateWorld(seed),
+    tiles: generateWorld(seed, world.biome),
     owned: startBlocks(),
     buildings: [
       { id: 1, type: 'castle', x: CASTLE_POS.x + o, y: CASTLE_POS.y + o, level: 1 },
@@ -52,6 +54,8 @@ export function newGame(seed: number, now: number, meta: Meta = newMeta()): Game
     ...militaryStart(),
     ...dynastyStart(meta, seed),
     ...pathStart(seed, startBlocks()),
+    world,
+    challenges: [],
   };
 }
 
@@ -304,8 +308,13 @@ export function taxRate(s: GameState, b: Building): number {
 }
 
 export function foodDemand(s: GameState): number {
-  return citizens(s) * FOOD_PER_CITIZEN;
+  return citizens(s) * FOOD_PER_CITIZEN * (winterNow(s) ? WINTER_FOOD : 1);
 }
+
+/** Winter mit Wirkung (in Tests mit abgeschalteter Weltuhr nie). */
+export const winterNow = (s: GameState) => worldClock.on && seasonAt(s) === 'winter';
+/** Holz zum Heizen je Sekunde (nur im Winter). */
+export const heatDemand = (s: GameState) => (winterNow(s) ? citizens(s) * HEAT_WOOD : 0);
 
 /** Grobe Raten für die Anzeige (ohne Nachschub-Engpässe). */
 export function productionRates(s: GameState): ResourceMap {
@@ -321,6 +330,7 @@ export function productionRates(s: GameState): ResourceMap {
   const plan = foodPlan(s, 1, s.resources.fish + 1e9, s.resources.bread + 1e9);
   r.fish -= plan.fish;
   r.bread -= plan.bread;
+  r.wood -= heatDemand(s);
   return r;
 }
 
@@ -329,8 +339,9 @@ export const lastRun = new Map<number, number>();
 
 function foodPlan(s: GameState, dt: number, fish: number, bread: number) {
   const cls = citizensByClass(s);
-  const needBread = (cls.craftsman + cls.noble) * FOOD_PER_CITIZEN * dt;
-  const needAny = cls.peasant * FOOD_PER_CITIZEN * dt;
+  const per = FOOD_PER_CITIZEN * (winterNow(s) ? WINTER_FOOD : 1);
+  const needBread = (cls.craftsman + cls.noble) * per * dt;
+  const needAny = cls.peasant * per * dt;
   const b1 = Math.min(bread, needBread);
   const f1 = Math.min(fish, needAny);
   const b2 = Math.min(bread - b1, needAny - f1);
@@ -625,13 +636,17 @@ export function step(s: GameState, dt: number, offline = false, ev: StepEvents =
 
   // Essen (offline essen die Bürger nichts vom Vorrat: niemand verliert etwas, während er weg ist)
   const plan = foodPlan(s, dt, s.resources.fish, s.resources.bread);
+  // Im Winter wird geheizt; fehlt Holz, frieren die Bürger (zählt beim Essen mit)
+  const heat = heatDemand(s) * dt;
+  const warm = heat > 0 ? Math.min(1, s.resources.wood / heat) : 1;
   if (!offline) {
     s.resources.fish -= plan.fish;
     s.resources.bread -= plan.bread;
+    s.resources.wood = Math.max(0, s.resources.wood - heat);
   }
 
   // Bedürfnisse: online gleiten sie langsam, offline sinken sie nie
-  const target: Record<Need, number> = { food: plan.met, water: coverage(s, 'water'), safety: coverage(s, 'safety'), fun: coverage(s, 'fun') };
+  const target: Record<Need, number> = { food: plan.met * (0.75 + 0.25 * warm), water: coverage(s, 'water'), safety: coverage(s, 'safety'), fun: coverage(s, 'fun') };
   const k = Math.min(1, dt / 30);
   for (const n of NEEDS) {
     const next = n === 'food' ? s.happy.food + (target.food - s.happy.food) * k : target[n];

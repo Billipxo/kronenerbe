@@ -1,3 +1,5 @@
+import { generateWorld } from './game/land';
+import type { Biome } from './game/world';
 import '@fontsource/pixelify-sans/600.css';
 import '@fontsource/atkinson-hyperlegible/400.css';
 import '@fontsource/atkinson-hyperlegible/700.css';
@@ -220,13 +222,19 @@ async function main() {
     lastDraw = now;
     r.draw(state, now / 1000, dt);
     if (now - lastUi > 250) {
+      // Jahreszeit kann den Boden ändern (Schnee im Winter): sync baut nur neu, wenn sich etwas geändert hat
+      r.sync(state);
       ui.render();
       lastUi = now;
     }
   };
   requestAnimationFrame(frame);
   // Für Tests im Browser
-  (window as unknown as { __kronenerbe: unknown }).__kronenerbe = { get state() { return state; }, r, ui };
+  (window as unknown as { __kronenerbe: unknown }).__kronenerbe = {
+    get state() { return state; }, r, ui,
+    /** Landschaft wechseln (nur zum Ausprobieren). */
+    biome(b: Biome) { state.world.biome = b; state.tiles = generateWorld(state.seed, b); },
+  };
 }
 
 void main();

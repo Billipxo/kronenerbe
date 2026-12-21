@@ -9,6 +9,7 @@ import { blessingById, legacyById, NAME_COUNT, traitById } from '../game/dynasty
 import { eventById, FIRST_EVENT_AT } from '../game/events';
 import { emptyResources, ENEMY_TYPES, HERO_IDS, NEEDS, PATHS, RESOURCES, UNIT_TYPES } from '../game/types';
 import type { GameState, Heir, Meta } from '../game/types';
+import { BIOMES, FACTIONS } from '../game/world';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type Migration = (old: any) => any;
@@ -62,6 +63,8 @@ export const MIGRATIONS: Record<number, Migration> = {
     if (s.heir && PATHS.includes(s.heir.leaning)) start.mastery[s.heir.leaning as keyof typeof start.mastery] = MASTERY_AT[1];
     return { ...s, ...start, meta: s.meta ? { ...s.meta, mastered: { builder: 0, general: 0, merchant: 0, mage: 0 } } : s.meta };
   },
+  /** Etappe 6: Welt und Atmosphäre. Laufende Dynastien bleiben auf Wiese gegen Banditen. */
+  5: (s) => ({ ...s, world: { biome: 'meadow', faction: 'bandits' }, challenges: [] }),
 };
 
 export class SaveError extends Error {}
@@ -138,6 +141,17 @@ function repair(s: any, version: number): GameState {
     ...repairMilitary(s, fresh),
     ...repairDynasty(s),
     ...repairPaths(s),
+    ...repairWorld(s),
+  };
+}
+
+/** Etappe 6: Landschaft, Fraktion und alles, was dazukam. */
+function repairWorld(s: any) {
+  const biome = BIOMES.includes(s.world?.biome) ? s.world.biome : 'meadow';
+  const faction = FACTIONS.includes(s.world?.faction) ? s.world.faction : 'bandits';
+  return {
+    world: { biome, faction } as GameState['world'],
+    challenges: Array.isArray(s.challenges) ? s.challenges.filter((c: unknown) => typeof c === 'string') : [],
   };
 }
 

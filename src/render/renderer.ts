@@ -5,7 +5,7 @@ import type { BuildingType, GameState } from '../game/types';
 import type { BuildingSprite } from './buildingSprites';
 import { bossCampSprite, buildingSprite, campSprite } from './buildingSprites';
 import type { Decor, Ground } from './island';
-import { buildDecor, buildGhost, buildGround, Flora, local, ownedBounds, tileTop, worldToTile } from './island';
+import { buildDecor, buildGhost, buildGround, Flora, groundLook, local, ownedBounds, tileTop, worldToTile } from './island';
 import { PAL } from './palette';
 import { Px } from './pixel';
 
@@ -69,7 +69,7 @@ export class Renderer {
 
   /** Neu aufbauen, wenn sich Karte oder Gebäude geändert haben. */
   sync(s: GameState) {
-    const gk = `${s.seed}:${s.size}:${s.owned.join(',')}:${s.settlement}`;
+    const gk = `${s.seed}:${s.size}:${s.owned.join(',')}:${s.settlement}:${groundLook(s)}`;
     if (gk !== this.groundKey) {
       this.ground = buildGround(s);
       this.ghostLayer = buildGhost(s);

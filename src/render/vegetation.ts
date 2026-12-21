@@ -168,3 +168,130 @@ export function mushroom(): Sprite {
   p.set(2, 1, 'pl2');
   return { frames: [p.outline().c], ax: 2, ay: 4 };
 }
+
+/* ---------- Etappe 6: Pflanzen der Landschaften ---------- */
+
+/** Palme mit gebogenem Stamm (Wüste, Oase). */
+export function palm(seed: number): Sprite {
+  const rnd = mulberry32(seed);
+  const w = 22, h = 30;
+  const bend = rnd() < 0.5 ? -1 : 1;
+  const frames = [-1, 0, 1].map((sway) => {
+    const p = new Px(w, h);
+    let x = 11;
+    for (let y = h - 2; y > 9; y--) {
+      const k = (h - 2 - y) / (h - 11);
+      x = 11 + bend * Math.round(k * k * 3);
+      p.set(x, y, (y % 3) ? 'd1' : 'd0');
+      p.set(x + 1, y, 'd2');
+    }
+    const tx = x + sway, ty = 9;
+    for (const [dx, dy, len] of [[-1, 0, 7], [1, 0, 7], [-1, 1, 5], [1, 1, 5], [0, -1, 3]] as [number, number, number][])
+      for (let i = 1; i <= len; i++) {
+        const px = tx + dx * i, py = ty + dy * i + Math.floor((i * i) / 10);
+        p.set(px, py, i < 3 ? 'f1' : 'f2');
+        if (dy >= 0) p.set(px, py + 1, 'f0');
+      }
+    p.set(tx, ty + 1, 't0');
+    p.set(tx + 1, ty + 1, 't1');
+    return p.outline().c;
+  });
+  return { frames, ax: 11, ay: h - 2 };
+}
+
+/** Kaktus mit Armen. */
+export function cactus(seed: number): Sprite {
+  const rnd = mulberry32(seed);
+  const p = new Px(12, 16);
+  const hgt = 9 + Math.floor(rnd() * 4);
+  p.rect(5, 15 - hgt, 3, hgt, 'g1');
+  p.rect(7, 15 - hgt, 1, hgt, 'g2');
+  if (rnd() < 0.8) { p.rect(2, 10 - Math.floor(rnd() * 3), 2, 3, 'g1'); p.rect(2, 12, 4, 1, 'g1'); }
+  if (rnd() < 0.7) { p.rect(9, 8, 2, 4, 'g2'); p.rect(7, 11, 3, 1, 'g1'); }
+  if (rnd() < 0.4) p.set(6, 15 - hgt - 1, 'pink');
+  return { frames: [p.outline().c], ax: 6, ay: 15 };
+}
+
+/** Dürrer Busch (Wüste) oder Gestrüpp. */
+export function dryBush(seed: number): Sprite {
+  const rnd = mulberry32(seed);
+  const p = new Px(10, 8);
+  for (let i = 0; i < 6; i++) p.line([5, 7], [1 + rnd() * 8, 1 + rnd() * 4], i % 2 ? 'd0' : 't2');
+  return { frames: [p.c], ax: 5, ay: 7 };
+}
+
+/** Sandstein-Tafelberg für Berge in der Wüste. */
+export function mesa(seed: number): Sprite {
+  const rnd = mulberry32(seed);
+  const w = 30, h = 24;
+  const p = new Px(w, h);
+  const tops = [{ x0: 4, x1: 18, top: 4 + rnd() * 3 }, { x0: 14, x1: 27, top: 9 + rnd() * 3 }];
+  for (const t of tops) {
+    p.poly([[t.x0 + 2, t.top], [t.x1 - 2, t.top], [t.x1, h - 4], [t.x0, h - 4]], (x, y) => {
+      if (y < t.top + 2) return 'd3';
+      if ((y - Math.round(t.top)) % 5 === 0) return 'd0';
+      return x > (t.x0 + t.x1) / 2 ? 'd2' : 'd1';
+    });
+  }
+  return { frames: [p.outline().c], ax: 15, ay: h - 4 };
+}
+
+/** Schneeverwehung. */
+export function snowdrift(seed: number): Sprite {
+  const rnd = mulberry32(seed);
+  const p = new Px(12, 6);
+  p.blob(6, 4, 4 + rnd() * 1.5, 2, (x, y) => (y < 3 ? 'n3' : x > 6 ? 'n2' : 'n1'));
+  return { frames: [p.c], ax: 6, ay: 5 };
+}
+
+/** Eisbrocken am Ufer. */
+export function iceChunk(seed: number): Sprite {
+  const rnd = mulberry32(seed);
+  const p = new Px(8, 6);
+  p.poly([[1, 5], [3 + rnd() * 2, 1], [7, 5]], (x) => (x > 4 ? 'n3' : 'w3'));
+  return { frames: [p.outline().c], ax: 4, ay: 5 };
+}
+
+/** Knorriger Sumpfbaum mit hängendem Moos. */
+export function swampTree(seed: number): Sprite {
+  const rnd = mulberry32(seed);
+  const w = 22, h = 28;
+  const branches = Array.from({ length: 4 }, () => ({ dx: (rnd() - 0.5) * 14, dy: 6 + rnd() * 6 }));
+  const frames = [-1, 0, 1].map((sway) => {
+    const p = new Px(w, h);
+    p.line([10, h - 2], [11, 12], 'm0');
+    p.line([11, h - 2], [12, 12], 'm1');
+    p.set(8, h - 2, 'm0'); p.set(13, h - 2, 'm0');
+    for (const b of branches) {
+      p.line([11, 13], [11 + b.dx + sway, b.dy], 'm0');
+      p.blob(11 + b.dx + sway, b.dy - 1, 3, 2, (x, y) => ((x + y) % 3 ? 'm2' : 'f0'));
+      for (let i = 1; i < 4; i++) p.set(11 + b.dx + sway, b.dy + i, i % 2 ? 'g0' : 'm2');
+    }
+    return p.outline().c;
+  });
+  return { frames, ax: 11, ay: h - 2 };
+}
+
+/** Rohrkolben im Sumpf. */
+export function cattail(): Sprite {
+  const p = new Px(6, 10);
+  for (const [x, hgt] of [[1, 7], [4, 9]] as [number, number][]) {
+    for (let y = 0; y < hgt; y++) p.set(x, 9 - y, 'm2');
+    p.rect(x, 9 - hgt, 1, 3, 't1');
+  }
+  p.set(2, 5, 'g1'); p.set(3, 6, 'g1');
+  return { frames: [p.c], ax: 3, ay: 9 };
+}
+
+/** Kahler, toter Baum (Sumpf, Schnee). */
+export function deadTree(seed: number): Sprite {
+  const rnd = mulberry32(seed);
+  const p = new Px(16, 22);
+  p.line([8, 21], [8, 6], 't1');
+  p.line([9, 21], [9, 8], 't2');
+  for (let i = 0; i < 4; i++) {
+    const y = 8 + i * 3;
+    p.line([8, y], [8 + (i % 2 ? 1 : -1) * (3 + rnd() * 3), y - 3], 't1');
+  }
+  return { frames: [p.outline().c], ax: 8, ay: 21 };
+}

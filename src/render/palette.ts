@@ -1,4 +1,4 @@
-/** Die feste Palette des Spiels (42 Farben). Jedes Material hat mindestens drei Helligkeitsstufen. */
+/** Die feste Palette des Spiels (60 Farben). Jedes Material hat mindestens drei Helligkeitsstufen. */
 export const PAL = {
   outline: '#2a1f17',
   // Gras
@@ -29,6 +29,11 @@ export const PAL = {
   b0: '#27406e', b1: '#3a63a8', b2: '#5d8fd6',
   // Magie (mit „violet“ als Mittelton)
   v0: '#56367f', v2: '#cba4f2',
+  // Etappe 6: Sand, Schnee, Moor und trübes Sumpfwasser
+  d0: '#a87a45', d1: '#c99c5d', d2: '#e0bd7c', d3: '#f2dba4',
+  n0: '#7f93ab', n1: '#b3c3d4', n2: '#dbe5ee', n3: '#f6fafc',
+  m0: '#33361f', m1: '#4d5232', m2: '#6a6f45',
+  q0: '#2f4a3d', q1: '#466b57',
 } as const;
 
 export type Col = keyof typeof PAL;

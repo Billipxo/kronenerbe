@@ -4,6 +4,7 @@
  */
 import { blessingById, legacyEffects, traitById } from './dynastyData';
 import { pathEffects } from './paths';
+import { worldEffects } from './world';
 import { researchById } from './research';
 import type { Effect } from './research';
 import type { GameState } from './types';
@@ -47,6 +48,7 @@ function collectEffects(s: GameState): Effect[] {
   if (s.meta) out.push(...legacyEffects(s.meta.legacy));
   for (const b of s.buffs ?? []) if (b.until > s.simTime) out.push(b.effect);
   out.push(...pathEffects(s));
+  out.push(...worldEffects(s));
   return out;
 }
 
