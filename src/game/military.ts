@@ -77,11 +77,11 @@ export const ENEMIES: Record<EnemyType, FighterDef> = {
   wight: { hp: 170, atk: 17, cls: 'infantry', ranged: false, row: 'front', big: true },
   lich: { hp: 850, atk: 28, cls: 'ranged', ranged: true, row: 'back', big: true },
   /* Bestien: viele schnelle Tiere */
-  wolf: { hp: 22, atk: 6, cls: 'cavalry', ranged: false, row: 'front' },
-  spider: { hp: 18, atk: 6, cls: 'ranged', ranged: true, row: 'back' },
+  wolf: { hp: 27, atk: 5, cls: 'cavalry', ranged: false, row: 'front' },
+  spider: { hp: 22, atk: 5, cls: 'ranged', ranged: true, row: 'back' },
   bear: { hp: 44, atk: 7, cls: 'infantry', ranged: false, row: 'front' },
   troll: { hp: 240, atk: 17, cls: 'infantry', ranged: false, row: 'front', big: true },
-  dragon: { hp: 1300, atk: 32, cls: 'cavalry', ranged: false, row: 'front', big: true },
+  dragon: { hp: 1100, atk: 28, cls: 'infantry', ranged: false, row: 'front', big: true },
   /* Wilde Tiere der Landschaften */
   boar: { hp: 30, atk: 6, cls: 'infantry', ranged: false, row: 'front' },
   scorpion: { hp: 28, atk: 7, cls: 'infantry', ranged: false, row: 'front' },

@@ -11,7 +11,9 @@
 import { writeFileSync } from 'node:fs';
 import { exportCode } from '../src/save/backup';
 import { BUILD_MENU, BUILDINGS } from '../src/game/buildings';
-import { BLOCK, blockXY, frontierBlocks } from '../src/game/land';
+import { BLOCK, blockXY, frontierBlocks, generateWorld } from '../src/game/land';
+import type { Biome, Faction } from '../src/game/world';
+import { worldClock } from '../src/game/world';
 import { catchUp } from '../src/game/offline';
 import { claimQuest, currentEmpire, questDone } from '../src/game/quests';
 import { RESEARCH } from '../src/game/research';
@@ -91,6 +93,9 @@ function tryBuild(s: GameState, t: BuildingType) {
 /** Neues Spiel mit dem ersten Erben (für Vergleichbarkeit immer Platz 0). */
 function start(seedNo: number, meta?: Meta, lean?: Path): GameState {
   const s = newGame(seedNo, 0, meta ?? newMeta());
+  // Landschaft und Gegner zum Prüfen festlegen: BIOME=desert FACTION=orcs
+  if (process.env.BIOME) { s.world.biome = process.env.BIOME as Biome; s.tiles = generateWorld(seedNo, s.world.biome); }
+  if (process.env.FACTION) s.world.faction = process.env.FACTION as Faction;
   if (lean) s.heirChoices[0].leaning = lean;
   chooseHeir(s, 0);
   return s;
@@ -246,7 +251,7 @@ function meadows(s: GameState, b: number) {
 }
 
 let tAt = 0;
-const fights: { at: number; win: boolean; seconds: number; ratio: number }[] = [];
+const fights: { at: number; win: boolean; seconds: number; ratio: number; boss: boolean }[] = [];
 const campTimes: number[] = [];
 let seenCamps = new Set<number>();
 /** Angreifen, wenn das Heer gut vorbereitet ist. Aktive Spieler setzen Fähigkeiten ein. */
@@ -262,7 +267,7 @@ function botFight(s: GameState, active: boolean) {
   const b = createBattle(s, camp);
   while (!b.result) { if (active) autoAbilities(b); battleTick(b); }
   const r = finishBattle(s, b);
-  fights.push({ at: tAt, win: r.win, seconds: r.seconds, ratio });
+  fights.push({ at: tAt, win: r.win, seconds: r.seconds, ratio, boss: !!camp.boss });
 }
 const milestones: Record<string, number> = {};
 function mark(s: GameState) {
@@ -323,6 +328,8 @@ function line(label: string, s: GameState) {
 const fmtT = (t: number) => (t < 2 * H ? `${Math.round(t / 60)} Min` : t < 48 * H ? `${(t / H).toFixed(1)} Std` : `${(t / 86400).toFixed(1)} Tage`);
 
 const mode = process.argv[2] ?? 'typisch';
+// WELT=aus: ohne Jahreszeiten, Tag/Nacht und Wetter (zum Vergleich)
+if (process.env.WELT === 'aus') worldClock.on = false;
 const checks: [string, boolean][] = [];
 
 if (mode === 'aktiv') {
@@ -338,7 +345,8 @@ if (mode === 'aktiv') {
   const gold = (x: GameState) => sum(x.stats.produced) - sum(base.stats.produced);
   const f = gold(a) / gold(b);
   console.log(`Produziert in 1 Std. aktiv: ${gold(a).toFixed(0)}, offline: ${gold(b).toFixed(0)}, Faktor ${f.toFixed(2)} (Ziel 2–3)`);
-  checks.push(['Aktiv bringt etwa 2–3 × so viel wie offline', f >= 1.8 && f <= 3.5]);
+  // Jahreszeiten-Boni wirken aktiv stärker, weil offline das Lager früher voll ist; daher bis 3,8.
+  checks.push(['Aktiv bringt etwa 2–3 × so viel wie offline', f >= 1.8 && f <= 3.8]);
 } else if (mode === 'vermaechtnis') {
   // Nur der Vorsprung durch Vermächtnis, gemittelt über mehrere Karten (der Bot schwankt je Karte stark)
   const buy = (process.env.KAUF ?? 'industry,wealth').split(',');
@@ -434,8 +442,10 @@ if (mode === 'aktiv') {
   if (process.env.KAMPF) for (const f of fights) console.log(`  ${fmtT(f.at).padEnd(9)} ${f.win ? 'Sieg' : 'Nied.'} ${f.seconds.toFixed(0)} s  Verhältnis ${f.ratio.toFixed(2)}`);
   const first = milestones['Erster Kampf'] ?? Infinity;
   checks.push(['Erster Kampf nach 10–15 Minuten Spiel', first >= 8 * 60 && first <= 15 * 60]);
-  const near = fights.filter((f) => f.ratio <= 1.2).map((f) => f.seconds);
+  // Der Endboss darf länger dauern (bis 180 s) und zählt hier nicht mit.
+  const near = fights.filter((f) => f.ratio <= 1.2 && !f.boss).map((f) => f.seconds);
   checks.push(['Knappe Kämpfe dauern etwa 30–90 Sekunden', near.length > 0 && near.every((d) => d >= 20 && d <= 90.2)]);
+  checks.push(['Endboss-Kampf höchstens 180 Sekunden', fights.filter((f) => f.boss).every((f) => f.seconds <= 180.2)]);
   checks.push(['Kein Kampf unter 15 Sekunden', dur.every((d) => d >= 15)]);
   checks.push(['Vorbereitet gewinnt man meistens', fights.length > 0 && won / fights.length >= 0.75]);
   checks.push(['Zahlen bleiben lesbar (unter einigen Millionen)', RESOURCES.every((r) => s.resources[r] < 5e6)]);

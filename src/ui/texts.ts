@@ -817,7 +817,7 @@ export const T = {
     spider: { strong: 'Spuckt Gift auf Fußtruppen.', weak: 'Reiter' },
     bear: { strong: 'Hält viel aus.', weak: 'Bogenschützen' },
     troll: { strong: 'Riesig und zäh.', weak: 'Katapulte' },
-    dragon: { strong: 'Speit Feuer auf alle, schlägt mit Klauen und fliegt in die Lüfte, wo nur Fernkämpfer ihn treffen.', weak: 'Bogenschützen und Ballisten' },
+    dragon: { strong: 'Speit Feuer auf alle, schlägt mit Klauen und fliegt in die Lüfte, wo Nahkämpfer ihn schlecht treffen.', weak: 'Bogenschützen und Ballisten' },
     boar: { strong: 'Stürmt nach vorn.', weak: 'Bogenschützen' },
     scorpion: { strong: 'Harter Panzer.', weak: 'Katapulte' },
     frostwolf: { strong: 'Schnell wie der Wind.', weak: 'Speerträger' },
@@ -982,7 +982,7 @@ export const FACTION_TEXT: Record<Faction, {
   },
   beasts: {
     name: 'Bestien', camp: 'Bestienhort', battle: 'Kampf gegen Bestien', bossCamp: 'Drachenhort', bossTitle: 'Kampf gegen den Drachen',
-    bossInfo: 'Der Endboss der Bestien. Er speit Feuer auf alle, schlägt mit seinen Klauen und fliegt zuletzt immer wieder auf – dann treffen ihn nur Fernkämpfer.',
+    bossInfo: 'Der Endboss der Bestien. Er speit Feuer auf alle, schlägt mit seinen Klauen und fliegt zuletzt immer wieder auf – dann treffen ihn Fernkämpfer viel besser.',
     bossAppears: 'Der Drache Aschenschwinge hat sich an deiner Grenze niedergelassen! Besiegst du ihn, endet deine Dynastie siegreich.',
     bossWon: 'Der Drache ist besiegt! Deine Dynastie endet siegreich.',
   },

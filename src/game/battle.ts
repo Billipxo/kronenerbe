@@ -72,9 +72,9 @@ export const BOSS_BANNERS: Record<string, [BannerKey, BannerKey, BannerKey]> = {
   lich: ['raise', 'drain', 'frost'],
   dragon: ['breath', 'flight', 'claw'],
 };
-export const DRAGON_FLY = 8;
-export const DRAGON_FLY_EVERY = 20;
-export const BREATH = 0.12;
+export const DRAGON_FLY = 6;
+export const DRAGON_FLY_EVERY = 22;
+export const BREATH = 0.1;
 export const DRAIN = 0.04;
 export const FRENZY = 1.3;
 
@@ -336,7 +336,7 @@ export function battleTick(b: Battle) {
     if (g.side === 1 && active(b, 'icewall')) d *= ICEWALL;
     if (tgt.side === 1 && b.trait === 'palisade' && g.cls !== 'siege') d *= 0.75;
     // Der fliegende Drache: Nahkämpfer erreichen ihn kaum
-    if (b.boss && tgt.id === b.boss.king && (b.boss.flyUntil ?? -1) > b.t && !g.ranged) d *= 0.1;
+    if (b.boss && tgt.id === b.boss.king && (b.boss.flyUntil ?? -1) > b.t && !g.ranged) d *= 0.6;
     dmg.set(tgt, (dmg.get(tgt) ?? 0) + d);
     if (g.ranged && b.t - g.shotAt > 1.1) {
       g.shotAt = b.t;
