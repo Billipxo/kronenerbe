@@ -8,7 +8,9 @@ import type { ChronicleEntry, Cost, GameState, Heir, Path } from '../game/types'
 import { crestUrl, portraitUrl } from '../render/portraits';
 import { livesHtml } from './armyUi';
 import { img, resIcon } from './icons';
-import { duration, fmt, T } from './texts';
+import { duration, FACTION_TEXT, fmt, ft, T } from './texts';
+import { biomeOf } from '../game/world';
+import type { Faction } from '../game/world';
 
 const D = T.dyn;
 
@@ -50,6 +52,9 @@ export function heirChoiceHtml(s: GameState): string {
   return `<h2>${D.chooseHeir}</h2>
     <p class="muted">${first ? D.firstHeirInfo : D.chooseHeirInfo}</p>
     <p class="small muted">${D.dynastyNo(s.meta.dynasty)} · ${D.leaningInfo}</p>
+    <div class="world-card"><b>${D.worldTitle}: ${D.landscape[biomeOf(s)]}</b>
+      <div class="small">${D.landscapeInfo[biomeOf(s)]}</div>
+      <div class="small">${D.enemyLine(ft(s).name)}</div></div>
     ${legacy ? `<div class="row"><button class="btn" data-d="legacy">${D.legacyTitle} · ${D.fame(Math.floor(s.meta.fame))}</button></div>` : ''}
     <div class="heirs">${s.heirChoices.map((h, i) => heirCard(h, i)).join('')}</div>`;
 }
@@ -181,7 +186,7 @@ function chronicleEntry(c: ChronicleEntry): string {
     <div><b>${D.dynastyNo(c.no)}: ${heirName(c.heir)}</b>
     <div class="small">${D.endReasonShort[c.reason]} · ${D.fame(c.fame)}</div>
     <div class="muted small">${D.chronicleLine(c)}</div>
-    <div class="muted small">${D.landscape[c.landscape] ?? ''} · ${D.seed(c.seed % 100000)} · ${D.played(duration(c.playSeconds))}</div>
+    <div class="muted small">${D.landscape[c.landscape] ?? ''}${c.faction ? ` · ${FACTION_TEXT[c.faction as Faction]?.name ?? ''}` : ''} · ${D.seed(c.seed % 100000)} · ${D.played(duration(c.playSeconds))}</div>
     ${c.heir.traits.length ? `<div class="muted small">${c.heir.traits.map((t) => D.heirTraits[t]?.[0] ?? t).join(', ')}</div>` : ''}
     ${c.mastery ? `<div class="muted small">${chronicleWays(c.mastery)}</div>` : ''}</div></div>`;
 }

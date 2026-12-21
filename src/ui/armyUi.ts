@@ -1,3 +1,4 @@
+import { foggy } from '../game/world';
 import { maxLives } from '../game/dynasty';
 /** Oberfläche für Heer, Helden, Aufstellung, Bestiarium, Lager und Schmiede (HTML-Bausteine). */
 import { BUILDINGS } from '../game/buildings';
@@ -11,7 +12,7 @@ import { canAfford } from '../game/sim';
 import { ENEMY_TYPES, HERO_IDS, RESOURCES, UNIT_TYPES } from '../game/types';
 import type { ArmyKey, Building, Camp, Cost, GameState, HeroId, ItemSlot, UnitType } from '../game/types';
 import { img, resIcon } from './icons';
-import { duration, fmt, T } from './texts';
+import { duration, fmt, ft, T } from './texts';
 
 const SLOTS: ItemSlot[] = ['weapon', 'armor', 'charm'];
 
@@ -76,10 +77,12 @@ export function compare(s: GameState, c: Camp): 'strong' | 'even' | 'weak' {
 }
 
 export function campHtml(s: GameState, c: Camp): string {
-  const lvl = scoutLevel(s);
+  // Nebel macht Kundschafter blind
+  const fog = foggy(s);
+  const lvl = fog ? 0 : scoutLevel(s);
   const total = c.units.reduce((a, u) => a + u.count, 0);
   let enemy: string;
-  if (lvl === 0) enemy = `<p>${T.camp.unknown(Math.max(5, Math.round(total / 5) * 5))}</p>`;
+  if (lvl === 0) enemy = `<p>${T.camp.unknown(Math.max(5, Math.round(total / 5) * 5))}</p>${fog && scoutLevel(s) ? `<p class="small muted">${T.camp.fog}</p>` : ''}`;
   else {
     enemy = `<ul class="foes">${c.units.map((u) => `<li><b>${u.count}</b> ${T.enemies[u.type]} <span class="muted small">(${T.army.weak} ${T.enemyInfo[u.type].weak})</span></li>`).join('')}</ul>`;
     if (lvl >= 2) enemy += `<p class="small">${c.trait ? `<b>${T.camp.trait}</b> ${T.traits[c.trait]}` : T.camp.noTrait}</p>`;
@@ -88,7 +91,7 @@ export function campHtml(s: GameState, c: Camp): string {
   const heroes = s.heroes.filter((h) => s.formation.join[h.id] && heroReady(s, h)).map((h) => T.heroes[h.id].name);
   const any = own.length > 0 || heroes.length > 0;
   const cmp = lvl > 0 && any ? `<p class="${compare(s, c) === 'strong' ? 'good' : compare(s, c) === 'weak' ? 'bad' : ''}"><b>${T.camp.compare[compare(s, c)]}</b></p>` : '';
-  return `<div class="body"><p class="muted">${c.boss ? T.dyn.bossInfo : T.camp.info}</p><h3>${T.camp.enemy}</h3>${enemy}
+  return `<div class="body"><p class="muted">${c.boss ? ft(s).bossInfo : c.den ? T.camp.denInfo : T.camp.info}</p><h3>${T.camp.enemy}</h3>${enemy}
     <h3>${T.camp.yourArmy}</h3><p>${any ? [...own, ...heroes].join(', ') : T.camp.noArmy}</p>${cmp}
     <div class="row"><button class="btn" data-act="formation">${T.camp.formation}</button>
     <button class="btn primary" data-act="attack" ${any ? '' : 'disabled'}>${img(resIcon('sword'), 'ico big')} ${T.camp.attack}</button></div></div>`;

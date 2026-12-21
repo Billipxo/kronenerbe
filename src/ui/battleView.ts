@@ -4,13 +4,21 @@ import { abilityReady, battleAdvance, finishBattle, groupCount, resolveInstant, 
 import type { Battle, BattleResult, BGroup } from '../game/battle';
 import { ABILITIES } from '../game/military';
 import type { AbilityId } from '../game/military';
-import type { GameState } from '../game/types';
+import type { EnemyType, GameState } from '../game/types';
 import { PAL } from '../render/palette';
+import type { Col } from '../render/palette';
+import { groundLook, REMAP } from '../render/island';
+import { factionOf, isNight } from '../game/world';
+import { isUndead } from '../game/military';
+import type { Faction } from '../game/world';
+
+/** Zeltfarben des Gegners im Hintergrund. */
+const TENT: Record<Faction, [Col, Col]> = { bandits: ['r0', 'r1'], orcs: ['t1', 't2'], undead: ['s0', 's1'], beasts: ['e0', 'e1'] };
 import { Px } from '../render/pixel';
 import { fig, FIG_FX, FIG_FY, FIG_H, FIG_W } from '../render/unitSprites';
 import type { FigKind } from '../render/unitSprites';
 import { img, resIcon } from './icons';
-import { T } from './texts';
+import { ft, T } from './texts';
 
 const LW = 160; // logische Breite des Schlachtfelds in Pixeln
 
@@ -34,7 +42,8 @@ export class BattleView {
     this.root.id = 'battle';
     this.root.innerHTML = `
       <canvas></canvas>
-      <div class="b-top panel"><div class="b-title">${b.boss ? T.battle.bossTitle : T.battle.title}</div>
+      <div class="b-top panel"><div class="b-title">${b.boss ? ft(this.s).bossTitle : ft(this.s).battle}</div>
+        ${isNight(s.simTime) && b.groups.some((g) => g.side === 1 && isUndead(g.key as EnemyType)) ? `<div class="b-note">${T.battle.nightUndead}</div>` : ''}
         <div class="b-bars"><span class="own"><i></i></span><span class="time"></span><span class="foe"><i></i></span></div></div>
       <div class="b-bottom"><div class="b-abilities"></div>
         <div class="b-ctrl"><button class="btn" data-b="speed">1×</button><button class="btn" data-b="instant">${T.battle.instant}</button></div></div>
@@ -134,7 +143,7 @@ export class BattleView {
     const list = (c: Record<string, number | undefined>, names: Record<string, string>) =>
       Object.entries(c).filter(([, v]) => v).map(([k, v]) => `<li>${k in T.res ? img(resIcon(k as never)) : ''}<b>${v}</b> ${names[k] ?? k}</li>`).join('');
     const parts: string[] = [`<h2>${r.win ? T.battle.won : T.battle.lost}</h2>`];
-    if (r.ended) parts.push(`<p><b>${r.ended === 'victory' ? T.battle.bossWon : T.battle.fell}</b></p>`);
+    if (r.ended) parts.push(`<p><b>${r.ended === 'victory' ? ft(this.s).bossWon : T.battle.fell}</b></p>`);
     if (r.blessing) parts.push(`<p class="good"><b>${T.battle.blessing}</b></p>`);
     if (r.win) {
       parts.push(`<h3>${T.battle.loot}</h3><ul class="gains">${list(r.loot, T.res)}</ul>`);
@@ -178,36 +187,39 @@ export class BattleView {
     // Himmel in Stufen
     const sky: (keyof typeof PAL)[] = ['w2', 'w3', 'foam'];
     for (let i = 0; i < 3; i++) p.rect(0, Math.round((horizon * i) / 3), w, Math.ceil(horizon / 3) + 1, sky[i]);
+    const look = groundLook(this.s);
+    const L = (k: Col): Col => REMAP[look][k] ?? k;
     // Hügel
     for (let x = 0; x < w; x++) {
       const hh = Math.round(8 + Math.sin(x / 13) * 4 + Math.sin(x / 5.3) * 2);
-      p.rect(x, horizon - hh, 1, hh, x % 7 < 4 ? 'g0' : 'p1');
+      p.rect(x, horizon - hh, 1, hh, x % 7 < 4 ? L('g0') : L('p1'));
     }
     // Wiese mit Streifen, Grasbüscheln und Blumen
-    p.rect(0, horizon, w, h - horizon, 'g1');
-    for (let y = horizon; y < h; y += 6) p.rect(0, y, w, 2, 'g2');
+    p.rect(0, horizon, w, h - horizon, L('g1'));
+    for (let y = horizon; y < h; y += 6) p.rect(0, y, w, 2, L('g2'));
     let seed = 7;
     const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
     for (let i = 0; i < w * h * 0.01; i++) {
       const x = Math.floor(rnd() * w), y = horizon + Math.floor(rnd() * (h - horizon));
       const r = rnd();
-      if (r < 0.6) { p.set(x, y, 'g0'); p.set(x + 1, y - 1, 'g0'); }
-      else if (r < 0.75) p.set(x, y, 'g3');
-      else if (r < 0.85) p.set(x, y, 'y2');
-      else if (r < 0.92) p.set(x, y, 'pink');
-      else p.set(x, y, 'pl2');
+      if (r < 0.6) { p.set(x, y, L('g0')); p.set(x + 1, y - 1, L('g0')); }
+      else if (r < 0.75) p.set(x, y, L('g3'));
+      else if (r < 0.85) p.set(x, y, L('y2'));
+      else if (r < 0.92) p.set(x, y, L('pink'));
+      else p.set(x, y, L('pl2'));
     }
     // Bäume am Rand
     for (const [tx, ty] of [[6, horizon + 4], [w - 10, horizon + 2], [12, h - 14], [w - 12, h - 10]] as [number, number][]) {
       p.rect(tx, ty - 6, 2, 6, 't1');
-      p.blob(tx + 1, ty - 10, 6, 6, (x, y) => (y < ty - 12 ? 'f2' : x > tx + 2 ? 'f1' : 'f0'));
+      p.blob(tx + 1, ty - 10, 6, 6, (x, y) => (y < ty - 12 ? L('f2') : x > tx + 2 ? L('f1') : L('f0')));
     }
-    // Eigene Fahne links, Banditenlager rechts
+    // Eigene Fahne links, Lager des Gegners rechts
     p.rect(14, horizon - 2, 1, 16, 't0');
     p.rect(15, horizon - 2, 7, 5, 'b1');
     p.rect(16, horizon - 1, 2, 2, 'y1');
-    p.poly([[w - 28, horizon + 10], [w - 14, horizon + 10], [w - 21, horizon - 2]], 'r0');
-    p.poly([[w - 21, horizon - 2], [w - 14, horizon + 10], [w - 12, horizon + 6]], 'r1');
+    const [tent0, tent1] = TENT[factionOf(this.s)];
+    p.poly([[w - 28, horizon + 10], [w - 14, horizon + 10], [w - 21, horizon - 2]], tent0);
+    p.poly([[w - 21, horizon - 2], [w - 14, horizon + 10], [w - 12, horizon + 6]], tent1);
     p.rect(w - 22, horizon + 5, 2, 5, 'outline');
     this.bg = p.outline().c;
     return this.bg;
@@ -287,13 +299,16 @@ export class BattleView {
       const ox = (i % 2) * -7 + Math.floor(i / 2) * -3, oy = (i % 2) * 3 - Math.floor(i / 2) * 5;
       const fx = (g.side === 0 ? ox : -ox) + (charge ? (g.side === 0 ? 3 : 0) : 0) + (hit ? 1 : 0);
       const c = fig(kind, attacking && i === 0 ? 1 : 0);
-      const px = x + fx, py = y + oy;
+      // Der fliegende Drache schwebt über dem Feld
+      const fly = b.boss && g.id === b.boss.king && (b.boss.flyUntil ?? -1) > b.t ? 14 + Math.sin(t * 4) * 2 : 0;
+      const px = x + fx, py = y + oy - fly;
+      const ax = Math.round((c.width * FIG_FX) / FIG_W), ay = c.height - (FIG_H - FIG_FY);
       ctx.save();
       if (g.side === 1) {
-        ctx.translate((px + FIG_FX) * z, 0);
+        ctx.translate((px + ax) * z, 0);
         ctx.scale(-1, 1);
-        ctx.drawImage(c, 0, (py - FIG_FY) * z, FIG_W * z, FIG_H * z);
-      } else ctx.drawImage(c, (px - FIG_FX) * z, (py - FIG_FY) * z, FIG_W * z, FIG_H * z);
+        ctx.drawImage(c, 0, (py - ay) * z, c.width * z, c.height * z);
+      } else ctx.drawImage(c, (px - ax) * z, (py - ay) * z, c.width * z, c.height * z);
       ctx.restore();
     }
     // Lebensbalken und Zahl
@@ -305,7 +320,7 @@ export class BattleView {
     ctx.fillRect((bx + 0.5) * z, (by + 0.5) * z, Math.max(0, 15 * share) * z, 2 * z);
     ctx.font = `600 ${Math.max(10, 6 * z)}px 'Pixelify Sans', monospace`;
     ctx.textAlign = 'center';
-    const label = g.kind === 'hero' ? T.heroes[g.key as 'konrad'].name : g.key === 'king' ? 'Grimmbart' : g.kind === 'tower' ? `${T.battle.tower} ${n}` : String(n);
+    const label = g.kind === 'hero' ? T.heroes[g.key as 'konrad'].name : T.battle.bossNames[g.key] ? T.battle.bossNames[g.key] : g.kind === 'tower' ? `${T.battle.tower} ${n}` : String(n);
     ctx.fillStyle = PAL.outline;
     ctx.fillText(label, x * z + 1, (by + 9) * z + 1);
     ctx.fillStyle = PAL.pl2;

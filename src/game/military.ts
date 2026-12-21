@@ -2,6 +2,8 @@
  * Truppen, Helden, Ausrüstung und Gegnerlager (Etappe 3). Reine Spiellogik ohne Darstellung.
  * Der Kampf selbst steht in battle.ts.
  */
+import { biomeOf, factionOf } from './world';
+import type { Biome, Faction } from './world';
 import { BUILDINGS } from './buildings';
 import { BLOCK, blockXY, frontierBlocks } from './land';
 import { allEffects, factor, sumPct } from './effects';
@@ -62,7 +64,45 @@ export const ENEMIES: Record<EnemyType, FighterDef> = {
   captain: { hp: 180, atk: 16, cls: 'infantry', ranged: false, row: 'front', big: true },
   /** Endboss der Banditen: der Räuberkönig. */
   king: { hp: 900, atk: 26, cls: 'infantry', ranged: false, row: 'front', big: true },
+  /* Orks: wenige, aber zähe Kämpfer */
+  orc: { hp: 34, atk: 6, cls: 'infantry', ranged: false, row: 'front' },
+  goblin: { hp: 12, atk: 5, cls: 'ranged', ranged: true, row: 'back' },
+  wolfrider: { hp: 46, atk: 9, cls: 'cavalry', ranged: false, row: 'front' },
+  warlord: { hp: 220, atk: 18, cls: 'infantry', ranged: false, row: 'front', big: true },
+  chief: { hp: 1100, atk: 30, cls: 'infantry', ranged: false, row: 'front', big: true },
+  /* Untote: nachts stärker */
+  skeleton: { hp: 20, atk: 5, cls: 'infantry', ranged: false, row: 'front' },
+  bonearcher: { hp: 14, atk: 6, cls: 'ranged', ranged: true, row: 'back' },
+  deathknight: { hp: 44, atk: 9, cls: 'cavalry', ranged: false, row: 'front' },
+  wight: { hp: 170, atk: 17, cls: 'infantry', ranged: false, row: 'front', big: true },
+  lich: { hp: 850, atk: 28, cls: 'ranged', ranged: true, row: 'back', big: true },
+  /* Bestien: viele schnelle Tiere */
+  wolf: { hp: 22, atk: 6, cls: 'cavalry', ranged: false, row: 'front' },
+  spider: { hp: 18, atk: 6, cls: 'ranged', ranged: true, row: 'back' },
+  bear: { hp: 44, atk: 7, cls: 'infantry', ranged: false, row: 'front' },
+  troll: { hp: 240, atk: 17, cls: 'infantry', ranged: false, row: 'front', big: true },
+  dragon: { hp: 1300, atk: 32, cls: 'cavalry', ranged: false, row: 'front', big: true },
+  /* Wilde Tiere der Landschaften */
+  boar: { hp: 30, atk: 6, cls: 'infantry', ranged: false, row: 'front' },
+  scorpion: { hp: 28, atk: 7, cls: 'infantry', ranged: false, row: 'front' },
+  frostwolf: { hp: 26, atk: 7, cls: 'cavalry', ranged: false, row: 'front' },
+  lizard: { hp: 32, atk: 6, cls: 'infantry', ranged: false, row: 'front' },
 };
+
+/** Rollen je Fraktion: Fußvolk, Schützen, Reiter, Anführer und Endboss. */
+export const FACTION_UNITS: Record<Faction, { grunt: EnemyType; shooter: EnemyType; fast: EnemyType; elite: EnemyType; boss: EnemyType }> = {
+  bandits: { grunt: 'thug', shooter: 'bowman', fast: 'raider', elite: 'captain', boss: 'king' },
+  orcs: { grunt: 'orc', shooter: 'goblin', fast: 'wolfrider', elite: 'warlord', boss: 'chief' },
+  undead: { grunt: 'skeleton', shooter: 'bonearcher', fast: 'deathknight', elite: 'wight', boss: 'lich' },
+  beasts: { grunt: 'bear', shooter: 'spider', fast: 'wolf', elite: 'troll', boss: 'dragon' },
+};
+/** Wildes Tier je Landschaft (Nebengegner in Tierbauten). */
+export const BIOME_ANIMAL: Record<Biome, EnemyType> = { meadow: 'boar', desert: 'scorpion', snow: 'frostwolf', swamp: 'lizard' };
+export const BOSS_TYPES: EnemyType[] = ['king', 'chief', 'lich', 'dragon'];
+const UNDEAD: EnemyType[] = ['skeleton', 'bonearcher', 'deathknight', 'wight', 'lich'];
+export const isUndead = (t: EnemyType) => UNDEAD.includes(t);
+/** Anteil der Lager, die Tierbauten sind (nicht das erste Lager). */
+export const DEN_CHANCE = 0.25;
 
 export type AbilityId = 'shieldwall' | 'volley' | 'charge' | 'rally' | 'cleave' | 'fireball' | 'icewall';
 
@@ -378,17 +418,21 @@ export function campPower(c: Camp): number {
   return c.units.reduce((a, u) => a + u.count * unitPower(ENEMIES[u.type].hp, ENEMIES[u.type].atk), 0) * t;
 }
 
-export function campUnits(power: number, rnd: () => number): Camp['units'] {
+export function campUnits(power: number, rnd: () => number, faction: Faction = 'bandits'): Camp['units'] {
+  const F = FACTION_UNITS[faction];
   const out: Camp['units'] = [];
   let left = power;
+  const el = ENEMIES[F.elite];
   const captains = Math.floor(power / 450);
   if (captains) {
-    out.push({ type: 'captain', count: captains });
-    left -= captains * unitPower(180, 16);
+    out.push({ type: F.elite, count: captains });
+    left -= captains * unitPower(el.hp, el.atk);
   }
-  const mix: [EnemyType, number][] = [['thug', 0.5 + rnd() * 0.2]];
-  if (power > 60) mix.push(['bowman', 0.2 + rnd() * 0.2]);
-  if (power > 150) mix.push(['raider', 0.15 + rnd() * 0.15]);
+  // Bestien kommen vor allem als schnelle Rudel, Orks mit mehr Fußvolk
+  const fastW = faction === 'beasts' ? 0.35 : 0.15;
+  const mix: [EnemyType, number][] = [[F.grunt, 0.5 + rnd() * 0.2]];
+  if (power > 60) mix.push([F.shooter, 0.2 + rnd() * 0.2]);
+  if (power > 150 || (faction === 'beasts' && power > 60)) mix.push([F.fast, fastW + rnd() * 0.15]);
   const total = mix.reduce((a, m) => a + m[1], 0);
   for (const [type, w] of mix) {
     const d = ENEMIES[type];
@@ -419,13 +463,20 @@ export function spawnCamp(s: GameState): Camp | null {
   const spot = campSpot(s, rnd);
   if (!spot) return null;
   const first = s.threat.counter === 0;
-  const power = first ? 45 : realmThreat(s) * (0.85 + rnd() * 0.3) * factor(s, 'enemy');
+  const den = !first && rnd() < DEN_CHANCE;
+  const power = first ? 45 : realmThreat(s) * (0.85 + rnd() * 0.3) * factor(s, 'enemy') * (den ? 0.7 : 1);
   const traits: CampTrait[] = ['ambush', 'palisade', 'warcry'];
+  const F = FACTION_UNITS[factionOf(s)];
+  const animal = BIOME_ANIMAL[biomeOf(s)];
   const camp: Camp = {
     id: s.threat.counter + 1, ...spot,
-    units: first ? [{ type: 'thug', count: 5 }, { type: 'bowman', count: 2 }] : campUnits(power, rnd),
-    trait: first || rnd() < 0.5 ? null : traits[Math.floor(rnd() * 3)],
+    units: first
+      ? [{ type: F.grunt, count: 5 }, { type: F.shooter, count: 2 }]
+      : den ? [{ type: animal, count: Math.max(3, Math.round(power / unitPower(ENEMIES[animal].hp, ENEMIES[animal].atk))) }]
+      : campUnits(power, rnd, factionOf(s)),
+    trait: first || den || rnd() < 0.5 ? null : traits[Math.floor(rnd() * 3)],
     spawnedAt: s.simTime,
+    ...(den ? { den: true } : {}),
   };
   s.camps.push(camp);
   s.threat.counter++;
@@ -464,8 +515,9 @@ export function spawnBoss(s: GameState): Camp | null {
   const spot = campSpot(s, rnd);
   if (!spot) return null;
   const power = realmThreat(s) * BOSS_FACTOR * factor(s, 'enemy');
-  const king = unitPower(ENEMIES.king.hp, ENEMIES.king.atk);
-  const units: Camp['units'] = [{ type: 'king', count: 1 }, ...campUnits(Math.max(60, power - king), rnd)];
+  const F = FACTION_UNITS[factionOf(s)];
+  const king = unitPower(ENEMIES[F.boss].hp, ENEMIES[F.boss].atk);
+  const units: Camp['units'] = [{ type: F.boss, count: 1 }, ...campUnits(Math.max(60, power - king), rnd, factionOf(s))];
   const camp: Camp = { id: s.threat.counter + 1, ...spot, units, trait: null, spawnedAt: s.simTime, boss: true };
   s.camps.push(camp);
   s.threat.counter++;

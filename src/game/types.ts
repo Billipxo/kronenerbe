@@ -56,7 +56,14 @@ export type QuestSlot = { quest: Quest } | { readyAt: number };
 
 export const UNIT_TYPES = ['spear', 'archer', 'sword', 'rider', 'catapult', 'ballista', 'knight', 'merc', 'golem'] as const;
 export type UnitType = (typeof UNIT_TYPES)[number];
-export const ENEMY_TYPES = ['thug', 'bowman', 'raider', 'captain', 'king'] as const;
+export const ENEMY_TYPES = [
+  'thug', 'bowman', 'raider', 'captain', 'king',
+  /* Etappe 6: Orks, Untote, Bestien und wilde Tiere */
+  'orc', 'goblin', 'wolfrider', 'warlord', 'chief',
+  'skeleton', 'bonearcher', 'deathknight', 'wight', 'lich',
+  'wolf', 'spider', 'bear', 'troll', 'dragon',
+  'boar', 'scorpion', 'frostwolf', 'lizard',
+] as const;
 export type EnemyType = (typeof ENEMY_TYPES)[number];
 export const HERO_IDS = ['konrad', 'mira', 'alma', 'gerold'] as const;
 export type HeroId = (typeof HERO_IDS)[number];
@@ -104,6 +111,8 @@ export interface Camp {
   spawnedAt: number;
   /** Lager des Endbosses (Etappe 4). */
   boss?: boolean;
+  /** Bau wilder Tiere (Etappe 6): schwächer, mehr Nahrung als Gold in der Beute. */
+  den?: boolean;
 }
 
 export type ArmyKey = UnitType | HeroId;
@@ -253,6 +262,8 @@ export interface ChronicleEntry {
   heir: Heir;
   seed: number;
   landscape: string;
+  /** Gegnerfraktion (ab Etappe 6). */
+  faction?: string;
   startedAt: number;
   endedAt: number;
   playSeconds: number;

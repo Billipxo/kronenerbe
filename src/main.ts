@@ -15,7 +15,7 @@ import { attachInput } from './input';
 import { Renderer } from './render/renderer';
 import { exportCode, importCode } from './save/backup';
 import { BEFORE_IMPORT_SLOT, MAIN_SLOT, SaveStore } from './save/storage';
-import { T } from './ui/texts';
+import { ft, T } from './ui/texts';
 import { Ui } from './ui/ui';
 
 const AUTOSAVE_MS = 30_000;
@@ -171,7 +171,7 @@ async function main() {
     if (ev.caravanGold) msgs.push(T.ways.caravan.back(Math.round(ev.caravanGold)));
     if (ev.boss) {
       r.sync(state);
-      ui.hint(T.dyn.bossAppears);
+      ui.hint(ft(state).bossAppears);
     }
     const ready = !!ev.questsReady;
     if (ready && !questsWereReady) msgs.push(T.quests.ready);

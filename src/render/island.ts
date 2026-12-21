@@ -93,7 +93,7 @@ export function groundLook(s: GameState): Look {
   if (b !== 'desert' && seasonAt(s) === 'winter') return 'snow';
   return b;
 }
-const REMAP: Record<Look, Partial<Record<Col, Col>>> = {
+export const REMAP: Record<Look, Partial<Record<Col, Col>>> = {
   meadow: {},
   desert: { g0: 'd0', g1: 'd1', g2: 'd2', g3: 'd3', f0: 'g0', f1: 'd1', f2: 'd2' },
   snow: { g0: 'n0', g1: 'n1', g2: 'n2', g3: 'n3', f0: 'n0', f1: 'n1', f2: 'n2', e1: 'n0', s2: 'n2', s3: 'n3' },

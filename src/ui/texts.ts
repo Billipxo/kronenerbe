@@ -1,6 +1,9 @@
 /** Alle Spieltexte an einem Ort. */
 import type { BuildingType, CampTrait, ChronicleEntry, CitizenClass, EndReason, EnemyType, Heir, HeroId, Item, ItemSlot, Need, Path, Resource, Terrain, UnitType } from '../game/types';
 import type { Effect } from '../game/research';
+import type { GameState } from '../game/types';
+import { factionOf } from '../game/world';
+import type { Faction } from '../game/world';
 
 /* ---------------- Etappe 4: Dynastien ---------------- */
 
@@ -25,7 +28,7 @@ function effectText(e: Effect): string {
     case 'happy': return `Zufriedenheit ${sign(e.pct)} Punkte`;
     case 'research': return e.pct > 0 ? `Forschung ${e.pct} % schneller` : `Forschung ${Math.abs(e.pct)} % langsamer`;
     case 'loot': return `Beute ${sign(e.pct)} %`;
-    case 'enemy': return e.pct < 0 ? `Banditen ${Math.abs(e.pct)} % schwächer` : `Banditen ${e.pct} % stärker`;
+    case 'enemy': return e.pct < 0 ? `Gegner ${Math.abs(e.pct)} % schwächer` : `Gegner ${e.pct} % stärker`;
     case 'quest': return `Auftragsbelohnungen ${sign(e.pct)} %`;
     case 'build': return `Neue Gebäude ${cheaper(e.pct)}`;
     case 'heroXp': return `Helden-Erfahrung ${sign(e.pct)} %`;
@@ -123,7 +126,7 @@ const DYN = {
   fame: (n: number) => `Ruhm: ${n}`,
   fameShort: 'Ruhm',
   fameParts: {
-    settlement: 'Siedlungsstufe', castle: 'Burgstufe', citizens: 'Bürger', battles: 'Gewonnene Kämpfe', research: 'Forschung', boss: 'Räuberkönig besiegt',
+    settlement: 'Siedlungsstufe', castle: 'Burgstufe', citizens: 'Bürger', battles: 'Gewonnene Kämpfe', research: 'Forschung', boss: 'Endboss besiegt',
     mastery: 'Meisterschaften', wonders: 'Wunderbauten',
   } as Record<string, string>,
   fameNow: 'Ruhm, wenn die Dynastie jetzt endet:',
@@ -139,11 +142,11 @@ const DYN = {
   abdicateInfo: 'Wenn du abdankst, endet diese Dynastie. Du bekommst den Ruhm für deinen Fortschritt und beginnst neu mit einem Erben auf einer neuen Karte.',
   abdicateConfirm: 'Wirklich abdanken?',
   abdicateYes: 'Ja, abdanken',
-  endTitle: { fall: 'Die Burg ist gefallen', abdicate: 'Du hast abgedankt', victory: 'Sieg über den Räuberkönig!' } satisfies Record<EndReason, string>,
+  endTitle: { fall: 'Die Burg ist gefallen', abdicate: 'Du hast abgedankt', victory: 'Sieg über den Endboss!' } satisfies Record<EndReason, string>,
   endInfo: {
-    fall: 'Die Banditen haben die letzte Kraft deiner Burg gebrochen. Doch dein Name lebt weiter.',
+    fall: 'Die Feinde haben die letzte Kraft deiner Burg gebrochen. Doch dein Name lebt weiter.',
     abdicate: 'Du übergibst die Krone. Deine Taten bleiben in der Chronik.',
-    victory: 'Das Land ist frei von Banditen. Lieder werden von dir erzählen.',
+    victory: 'Das Land ist frei von Feinden. Lieder werden von dir erzählen.',
   } satisfies Record<EndReason, string>,
   endReasonShort: { fall: 'Burg gefallen', abdicate: 'Abgedankt', victory: 'Siegreich' } satisfies Record<EndReason, string>,
   fameGained: (n: number) => `Ruhm erhalten: ${n}`,
@@ -153,7 +156,15 @@ const DYN = {
   chronicleEmpty: 'Noch keine Dynastie ist zu Ende gegangen.',
   chronicleLine: (c: ChronicleEntry) => `${DYN.settlementName(c.settlement)}, Burgstufe ${c.castle}, ${c.citizens} Bürger, ${c.battlesWon} Siege`,
   settlementName: (n: number) => ['', 'Dorf', 'Stadt', 'Königreich'][n] ?? '',
-  landscape: { meadow: 'Wiese und Wald' } as Record<string, string>,
+  landscape: { meadow: 'Wiese und Wald', desert: 'Wüste', snow: 'Schneeland', swamp: 'Sumpf' } as Record<string, string>,
+  landscapeInfo: {
+    meadow: 'Ausgewogen: viel Wald und Wiese.',
+    desert: 'Wenig Holz und Acker, aber mehr Stein und Gold.',
+    snow: 'Langer Winter, mehr Erz, weniger Ernte.',
+    swamp: 'Viel Wasser und Fisch, Magie wirkt stärker.',
+  } as Record<string, string>,
+  worldTitle: 'Dein neues Land',
+  enemyLine: (name: string) => `Gegner: ${name}`,
   seed: (n: number) => `Karte Nr. ${n}`,
   played: (t: string) => `Gespielt: ${t}`,
   bossAppears: 'Der Räuberkönig Grimmbart hat sein Lager an deiner Grenze aufgeschlagen! Besiegst du ihn, endet deine Dynastie siegreich.',
@@ -168,7 +179,7 @@ const DYN = {
     knight: { title: 'Ein fahrender Ritter', text: 'Ein fahrender Ritter bietet an, deine Helden zu unterweisen.', options: ['Unterricht bezahlen', 'Er soll Rekruten ausbilden', 'Danke, nein'] },
     treasureMap: { title: 'Eine Schatzkarte', text: 'Ein Bauer hat eine alte Karte gefunden.', options: ['Suchtrupp losschicken', 'Ignorieren'] },
     harvest: { title: 'Reiche Ernte', text: 'Die Felder tragen mehr als gedacht.', options: ['Einlagern', 'Auf dem Markt verkaufen'] },
-    defector: { title: 'Ein Überläufer', text: 'Ein Bandit will die Seiten wechseln und Geheimnisse verraten.', options: ['Bezahlen', 'Davonjagen'] },
+    defector: { title: 'Ein Überläufer', text: 'Ein Überläufer aus dem Lager der Feinde will Geheimnisse verraten.', options: ['Bezahlen', 'Davonjagen'] },
     fire: { title: 'Feuer!', text: 'In einer Werkstatt ist Feuer ausgebrochen.', options: ['Mit Baustoff löschen', 'Brennen lassen'] },
     monastery: { title: 'Das Kloster', text: 'Die Mönche bitten um eine Spende und versprechen ihren Segen.', options: ['Spenden', 'Ablehnen'] },
     wolves: { title: 'Wölfe', text: 'Wölfe reißen Vieh an den Fischteichen.', options: ['Speerträger schicken', 'Abwarten'] },
@@ -198,8 +209,8 @@ const DYN = {
     heroXp: (n: number) => `Helden +${n} Erfahrung`,
     item: 'Ausrüstung für Helden',
     blessing: 'Ein Segen zur Wahl',
-    weaken: (p: number) => `Ein Banditenlager verliert ${p} % seiner Leute`,
-    campSooner: 'Das nächste Banditenlager kommt früher',
+    weaken: (p: number) => `Ein Gegnerlager verliert ${p} % seiner Kämpfer`,
+    campSooner: 'Das nächste Gegnerlager kommt früher',
     fame: (n: number) => `+${n} Ruhm`,
     chance: (p: number) => `Gelingt mit ${p} % Wahrscheinlichkeit.`,
     success: 'Es hat geklappt!',
@@ -291,8 +302,8 @@ const WAYS = {
   tribute: {
     pay: (g: string) => `Tribut zahlen (${g} Gold)`,
     info: 'Das Lager zieht ab. Es gibt keine Beute und keinen Segen.',
-    done: 'Die Banditen haben den Tribut genommen und sind abgezogen.',
-    boss: 'Der Räuberkönig nimmt keinen Tribut.',
+    done: 'Die Gegner haben den Tribut genommen und sind abgezogen.',
+    boss: 'Ein Endboss nimmt keinen Tribut.',
   },
   buyLand: {
     buy: (g: string) => `Mit Gold kaufen (${g})`,
@@ -579,7 +590,7 @@ export const T = {
     upgrades: (n: number) => `Der Baumeister hat ${n}-mal ausgebaut.`,
     claims: (n: number) => `Der Schreiber hat ${n} Aufträge abgeholt.`,
     quests: 'Ein Auftrag wartet auf dich.',
-    camp: 'Banditen haben ein neues Lager an deiner Grenze aufgeschlagen. Sie warten, bis du bereit bist.',
+    camp: 'Gegner haben ein neues Lager an deiner Grenze aufgeschlagen. Sie warten, bis du bereit bist.',
     trained: (n: number) => `${n} Soldaten wurden ausgebildet.`,
     hero: (n: string) => `${n} hat sich deinem Reich angeschlossen.`,
     ok: 'Weiter',
@@ -616,7 +627,7 @@ export const T = {
     ascent: 'Häuser ab Stufe 3 werden zu Handwerkern, ab Stufe 5 zu Adligen. Dafür brauchen sie versorgte Bedürfnisse.',
     chain: 'Die Mühle verarbeitet Weizen zu Mehl. Steht sie neben Feldern, arbeitet sie schneller.',
     advisor: 'Du hast einen Berater! Unten im Menü „Berater“ kannst du ihn einschalten.',
-    camp: 'Banditen lagern an deiner Grenze und bremsen die Arbeit um 10 %. Sie greifen nie selbst an: Baue eine Kaserne und tippe auf das Lager, wenn du bereit bist.',
+    camp: 'Gegner lagern an deiner Grenze und bremsen die Arbeit um 10 %. Sie greifen nie selbst an: Baue eine Kaserne und tippe auf das Lager, wenn du bereit bist.',
     army: 'Unten bei „Heer“ siehst du deine Truppen, Helden und die Aufstellung.',
     scout: 'Ohne Kundschafter weißt du nur grob, wer im Lager wartet. Ein Kundschafterposten zeigt es genau.',
     battle: 'Der Kampf läuft von selbst. Tippe unten auf die Fähigkeiten, dann gewinnst du leichter und bekommst mehr Beute.',
@@ -638,18 +649,43 @@ export const T = {
     merc: 'Kosten nur Gold und sind schnell angeworben.',
     golem: 'Aus Stein und Mana. Halten sehr viel aus.',
   } satisfies Record<UnitType, string>,
-  enemies: { thug: 'Raufbold', bowman: 'Banditenschütze', raider: 'Plünderreiter', captain: 'Bandenhauptmann', king: 'Räuberkönig Grimmbart' } satisfies Record<EnemyType, string>,
+  enemies: {
+    thug: 'Raufbold', bowman: 'Banditenschütze', raider: 'Plünderreiter', captain: 'Bandenhauptmann', king: 'Räuberkönig Grimmbart',
+    orc: 'Ork-Krieger', goblin: 'Goblin-Schleuderer', wolfrider: 'Wolfsreiter', warlord: 'Ork-Kriegsherr', chief: 'Orkhäuptling Krugg',
+    skeleton: 'Skelett', bonearcher: 'Knochenschütze', deathknight: 'Todesritter', wight: 'Grabwächter', lich: 'Lichkönig Morvath',
+    wolf: 'Wolf', spider: 'Riesenspinne', bear: 'Höhlenbär', troll: 'Troll', dragon: 'Drache Aschenschwinge',
+    boar: 'Wildschwein', scorpion: 'Riesenskorpion', frostwolf: 'Frostwolf', lizard: 'Sumpfechse',
+  } satisfies Record<EnemyType, string>,
   enemyInfo: {
     thug: { strong: 'Nichts Besonderes, aber viele.', weak: 'Bogenschützen' },
     bowman: { strong: 'Gegen Fußtruppen.', weak: 'Reiter' },
     raider: { strong: 'Gegen Bogenschützen und Katapulte, erreicht die hintere Reihe.', weak: 'Speerträger' },
     captain: { strong: 'Groß, zäh und hart im Schlag.', weak: 'Katapulte' },
     king: { strong: 'Kämpft in drei Phasen: ruft Verstärkung, schwingt seine Kette gegen die vordere Reihe und gerät zuletzt in Raserei.', weak: 'Katapulte und Schildwall' },
+    orc: { strong: 'Zäher als Banditen.', weak: 'Bogenschützen' },
+    goblin: { strong: 'Schleudert Steine auf Fußtruppen.', weak: 'Reiter' },
+    wolfrider: { strong: 'Schnell, erreicht die hintere Reihe.', weak: 'Speerträger' },
+    warlord: { strong: 'Groß und wild.', weak: 'Katapulte' },
+    chief: { strong: 'Trommelt Verstärkung herbei, stampft auf die vordere Reihe und gerät in Blutrausch.', weak: 'Katapulte und Schildwall' },
+    skeleton: { strong: 'Viele und furchtlos. Nachts stärker.', weak: 'Bogenschützen' },
+    bonearcher: { strong: 'Gegen Fußtruppen. Nachts stärker.', weak: 'Reiter' },
+    deathknight: { strong: 'Schnell und hart. Nachts stärker.', weak: 'Speerträger' },
+    wight: { strong: 'Groß und kalt. Nachts stärker.', weak: 'Katapulte' },
+    lich: { strong: 'Steht hinten, erweckt Gefallene, schießt Frost auf die hintere Reihe und raubt Lebenskraft. Nachts stärker.', weak: 'Reiter und Feuerball' },
+    wolf: { strong: 'Schnelle Rudel, erreichen die hintere Reihe.', weak: 'Speerträger' },
+    spider: { strong: 'Spuckt Gift auf Fußtruppen.', weak: 'Reiter' },
+    bear: { strong: 'Hält viel aus.', weak: 'Bogenschützen' },
+    troll: { strong: 'Riesig und zäh.', weak: 'Katapulte' },
+    dragon: { strong: 'Speit Feuer auf alle, schlägt mit Klauen und fliegt in die Lüfte, wo nur Fernkämpfer ihn treffen.', weak: 'Bogenschützen und Ballisten' },
+    boar: { strong: 'Stürmt nach vorn.', weak: 'Bogenschützen' },
+    scorpion: { strong: 'Harter Panzer.', weak: 'Katapulte' },
+    frostwolf: { strong: 'Schnell wie der Wind.', weak: 'Speerträger' },
+    lizard: { strong: 'Lauert im Sumpf.', weak: 'Bogenschützen' },
   } satisfies Record<EnemyType, { strong: string; weak: string }>,
   traits: {
-    ambush: 'Hinterhalt: In den ersten 10 Sekunden schlagen die Banditen härter zu.',
-    palisade: 'Palisade: Die Banditen nehmen weniger Schaden, außer von Katapulten.',
-    warcry: 'Kriegsruf: Die Banditen greifen stärker an.',
+    ambush: 'Hinterhalt: In den ersten 10 Sekunden schlagen die Gegner härter zu.',
+    palisade: 'Palisade: Die Gegner nehmen weniger Schaden, außer von Katapulten.',
+    warcry: 'Kriegsruf: Die Gegner greifen stärker an.',
   } satisfies Record<CampTrait, string>,
   ranks: ['Rekruten', 'Veteranen', 'Elite'],
   rows: { front: 'Vorne', back: 'Hinten' },
@@ -709,8 +745,10 @@ export const T = {
   },
   camp: {
     title: 'Banditenlager',
-    info: 'Die Banditen warten an der Grenze und bremsen deine Arbeit. Sie greifen nie selbst an.',
-    unknown: (n: number) => `Etwa ${n} Banditen. Ein Kundschafterposten zeigt mehr.`,
+    info: 'Die Gegner warten an der Grenze und bremsen deine Arbeit. Sie greifen nie selbst an.',
+    denInfo: 'Wilde Tiere hausen hier und bremsen deine Arbeit. Sie greifen nie selbst an. Ihre Beute ist vor allem Fleisch.',
+    unknown: (n: number) => `Etwa ${n} Gegner. Ein Kundschafterposten zeigt mehr.`,
+    fog: 'Nebel: Deine Kundschafter sehen gerade nichts.',
     trait: 'Besonderheit:',
     noTrait: 'Keine Besonderheit bekannt.',
     compare: { strong: 'Dein Heer ist gut vorbereitet.', even: 'Das wird knapp.', weak: 'Dein Heer ist noch zu schwach.' },
@@ -719,11 +757,12 @@ export const T = {
     attack: 'Angreifen',
     formation: 'Aufstellung',
     noArmy: 'Du hast noch keine Truppen. Baue eine Kaserne.',
-    brake: (p: number) => `Banditen bremsen die Arbeit: −${p} %`,
+    brake: (p: number) => `Gegner bremsen die Arbeit: −${p} %`,
   },
   battle: {
     title: 'Kampf gegen Banditen',
     instant: 'Sofort',
+    nightUndead: 'Nacht: Untote sind stärker (+20 %)',
     abilities: {
       shieldwall: 'Schildwall', volley: 'Pfeilhagel', charge: 'Sturmangriff', rally: 'Ansporn', cleave: 'Spaltschlag', fireball: 'Feuerball', icewall: 'Eiswand',
     } as Record<string, string>,
@@ -742,14 +781,20 @@ export const T = {
     won: 'Sieg!',
     lost: 'Niederlage',
     loot: 'Beute',
-    stolen: 'Die Banditen haben mitgenommen',
+    stolen: 'Die Gegner haben mitgenommen',
     lostInfo: 'Deine Truppen haben sich zurückgezogen. Das Lager ist aber geschwächt.',
     lifeLost: (n: number, max: number) => `Die Burg hat ein Leben verloren. Noch ${n} von ${max}.`,
     fell: 'Die Burg ist gefallen. Deine Dynastie endet.',
     bossWon: 'Der Räuberkönig ist besiegt! Deine Dynastie endet siegreich.',
     blessing: 'Ein Segen wartet auf dich.',
     bossTitle: 'Kampf gegen den Räuberkönig',
-    banners: { summon: 'Der Räuberkönig ruft Verstärkung!', rage: 'Raserei! Rauch nimmt deinen Schützen die Sicht.', swing: 'Kettenschwung!' } as Record<string, string>,
+    banners: {
+      summon: 'Der Räuberkönig ruft Verstärkung!', rage: 'Raserei! Rauch nimmt deinen Schützen die Sicht.', swing: 'Kettenschwung!',
+      drums: 'Kriegstrommeln! Mehr Orks stürmen heran.', frenzy: 'Blutrausch! Alle Orks schlagen härter zu.', stomp: 'Der Häuptling stampft!',
+      raise: 'Die Toten erheben sich!', drain: 'Seelenraub! Der Lichkönig heilt sich.', frost: 'Frostblitz auf die hintere Reihe!',
+      breath: 'Flammenatem trifft alle!', flight: 'Der Drache steigt auf! Nur Fernkämpfer treffen ihn.', claw: 'Klauenhieb!',
+    } as Record<string, string>,
+    bossNames: { king: 'Grimmbart', chief: 'Krugg', lich: 'Morvath', dragon: 'Aschenschwinge' } as Record<string, string>,
     fallen: 'Gefallen',
     itemFound: 'Fundstück:',
     heroUp: (n: string) => `${n} steigt eine Stufe auf!`,
@@ -771,6 +816,38 @@ export const T = {
   ways: WAYS,
   install: 'Tipp: Im Browser-Menü „Zum Startbildschirm hinzufügen“ wählen, dann startet Kronenerbe wie eine App.',
 };
+
+/** Texte je Gegnerfraktion (Etappe 6). */
+export const FACTION_TEXT: Record<Faction, {
+  name: string; camp: string; battle: string; bossCamp: string; bossTitle: string; bossInfo: string; bossAppears: string; bossWon: string;
+}> = {
+  bandits: {
+    name: 'Banditen', camp: 'Banditenlager', battle: 'Kampf gegen Banditen', bossCamp: 'Lager des Räuberkönigs', bossTitle: 'Kampf gegen den Räuberkönig',
+    bossInfo: 'Der Endboss der Banditen. Er kämpft in drei Phasen und wartet, bis du angreifst. Ein Sieg beendet die Dynastie siegreich und bringt viel Ruhm.',
+    bossAppears: 'Der Räuberkönig Grimmbart hat sein Lager an deiner Grenze aufgeschlagen! Besiegst du ihn, endet deine Dynastie siegreich.',
+    bossWon: 'Der Räuberkönig ist besiegt! Deine Dynastie endet siegreich.',
+  },
+  orcs: {
+    name: 'Orks', camp: 'Orklager', battle: 'Kampf gegen Orks', bossCamp: 'Festung des Orkhäuptlings', bossTitle: 'Kampf gegen den Orkhäuptling',
+    bossInfo: 'Der Endboss der Orks. Er trommelt Verstärkung herbei, stampft auf deine vordere Reihe und gerät zuletzt in Blutrausch. Ein Sieg beendet die Dynastie siegreich.',
+    bossAppears: 'Orkhäuptling Krugg hat seine Festung an deiner Grenze errichtet! Besiegst du ihn, endet deine Dynastie siegreich.',
+    bossWon: 'Der Orkhäuptling ist besiegt! Deine Dynastie endet siegreich.',
+  },
+  undead: {
+    name: 'Untote', camp: 'Gruft der Untoten', battle: 'Kampf gegen Untote', bossCamp: 'Turm des Lichkönigs', bossTitle: 'Kampf gegen den Lichkönig',
+    bossInfo: 'Der Endboss der Untoten. Er steht in der hinteren Reihe, erweckt Gefallene und raubt zuletzt Lebenskraft. Nachts ist er stärker – greife am Tag an.',
+    bossAppears: 'Lichkönig Morvath hat seinen Turm an deiner Grenze errichtet! Besiegst du ihn, endet deine Dynastie siegreich.',
+    bossWon: 'Der Lichkönig ist vernichtet! Deine Dynastie endet siegreich.',
+  },
+  beasts: {
+    name: 'Bestien', camp: 'Bestienhort', battle: 'Kampf gegen Bestien', bossCamp: 'Drachenhort', bossTitle: 'Kampf gegen den Drachen',
+    bossInfo: 'Der Endboss der Bestien. Er speit Feuer auf alle, schlägt mit seinen Klauen und fliegt zuletzt immer wieder auf – dann treffen ihn nur Fernkämpfer.',
+    bossAppears: 'Der Drache Aschenschwinge hat sich an deiner Grenze niedergelassen! Besiegst du ihn, endet deine Dynastie siegreich.',
+    bossWon: 'Der Drache ist besiegt! Deine Dynastie endet siegreich.',
+  },
+};
+export const denTitle = 'Tierbau';
+export const ft = (s: GameState) => FACTION_TEXT[factionOf(s)];
 
 export function duration(sec: number): string {
   const s = Math.floor(sec);

@@ -1082,3 +1082,153 @@ export function bossCampSprite(): BuildingSprite {
   }
   return { frames, ax: cx, ay: cy, smoke };
 }
+
+/* ---------- Etappe 6: Lager der anderen Fraktionen und Tierbauten ---------- */
+
+export type CampStyle = 'bandits' | 'orcs' | 'undead' | 'beasts' | 'den';
+
+function spriteFrames(W: number, H: number, n: number, draw: (c: Ctx, f: number) => void): BuildingSprite {
+  const cx = Math.round(W / 2), cy = H - (H > 56 ? 12 : 10);
+  const smoke: Pt[] = [];
+  const frames: HTMLCanvasElement[] = [];
+  for (let f = 0; f < n; f++) {
+    const p = new Px(W, H);
+    const c: Ctx = { p, P: isoP(cx, cy), smoke: f === 0 ? smoke : [], cx, cy };
+    draw(c, f);
+    frames.push(p.outline().c);
+  }
+  return { frames, ax: cx, ay: cy, smoke };
+}
+
+function campfire(c: Ctx, x: number, y: number, f: number) {
+  const { p, P } = c;
+  const [fx, fy] = P(x, y);
+  p.rect(fx - 3, fy - 1, 6, 1, 't0');
+  p.set(fx - 1, fy - 2 - (f % 2), 'a1'); p.set(fx, fy - 3 - ((f + 1) % 2), 'a2'); p.set(fx + 1, fy - 2, 'a1');
+  p.set(fx, fy - 2, 'y2');
+  c.smoke.push([fx - c.cx, fy - 4 - c.cy]);
+}
+
+function hideTent(c: Ctx, x: number, y: number, a: Col, b: Col, h = 9) {
+  const { p, P } = c;
+  p.poly([P(x - 4, y + 3), P(x + 3, y + 3), P(x, y, h)], a);
+  p.poly([P(x + 3, y + 3), P(x + 3, y - 4), P(x, y, h)], b);
+  const [dx, dy] = P(x - 0.5, y + 3);
+  p.rect(dx - 1, dy - 4, 2, 4, 'outline');
+  const [tx, ty] = P(x, y, h);
+  p.line([tx, ty], [tx - 2, ty - 3], 't1');
+  p.line([tx, ty], [tx + 2, ty - 3], 't1');
+}
+
+function skullPole(c: Ctx, x: number, y: number) {
+  const { p, P } = c;
+  const [sx, sy] = P(x, y);
+  p.rect(sx, sy - 10, 1, 10, 't0');
+  p.rect(sx - 1, sy - 13, 3, 3, 'pl2');
+  p.set(sx - 1, sy - 12, 'outline'); p.set(sx + 1, sy - 12, 'outline');
+  p.line([sx - 3, sy - 9], [sx + 3, sy - 9], 't1');
+}
+
+function grave(c: Ctx, x: number, y: number) {
+  const { p, P } = c;
+  const [sx, sy] = P(x, y);
+  p.rect(sx - 1, sy - 5, 3, 5, 's1');
+  p.set(sx, sy - 6, 's1');
+  p.set(sx + 1, sy - 4, 's2');
+  p.rect(sx - 2, sy, 5, 1, 'e1');
+}
+
+function wisp(c: Ctx, x: number, y: number, z: number, f: number) {
+  const [sx, sy] = c.P(x, y, z + f);
+  c.p.set(sx, sy, f === 1 ? 'v2' : 'violet');
+  c.p.set(sx, sy + 1, 'v0');
+}
+
+function bones(c: Ctx, x: number, y: number) {
+  const [sx, sy] = c.P(x, y);
+  c.p.line([sx - 2, sy - 1], [sx + 2, sy], 'pl2');
+  c.p.set(sx - 2, sy - 2, 'pl2'); c.p.set(sx + 2, sy + 1, 'pl2');
+}
+
+function cave(c: Ctx, w: number, h: number, glow: boolean, f: number) {
+  const { p, P } = c;
+  // Felsen als Hügel mit dunklem Eingang
+  const [x0, y0] = P(-w, 0), [x1, y1] = P(0, w), [x2] = P(w, 0);
+  const [tx, ty] = P(-2, -2, h);
+  p.poly([[x0, y0], [tx - 6, ty + 4], [tx, ty], [tx + 8, ty + 3], [x2, P(w, 0)[1]], [x1, y1]], (x, y) => ((x + y) % 7 === 0 ? 's0' : x > tx ? 's2' : 's1'));
+  const [ex, ey] = P(0, 2);
+  p.blob(ex, ey - 3, 4, 3.5, (_x, y) => (y > ey - 1 ? null : 'outline'));
+  if (glow) { p.set(ex - 1, ey - 4, f === 1 ? 'y2' : 'r2'); p.set(ex + 1, ey - 4, f === 1 ? 'y2' : 'r2'); }
+}
+
+export function campSpriteOf(style: CampStyle): BuildingSprite {
+  if (style === 'bandits') return campSprite();
+  return spriteFrames(44, 52, 3, (c, f) => {
+    if (style === 'orcs') {
+      hideTent(c, -3, -2, 'e1', 'e2', 10);
+      hideTent(c, 4, -5, 'g0', 'g1');
+      campfire(c, 3, 4, f);
+      skullPole(c, -6, 4);
+      flag(c, c.P(6, -2, 6), f, 'g0', 'g2');
+    } else if (style === 'undead') {
+      // Gruft mit Grabsteinen und Irrlichtern
+      box(c, -5, 2, -6, 0, 0, 7, brick('s0', 'outline'), brick('s1', 's0'), 's1');
+      c.p.poly([c.P(-6, 1, 7), c.P(3, 1, 7), c.P(-1.5, -2.5, 12)], 's0');
+      winL(c, 0, -3, 0, 2.5, 4, 'outline');
+      for (const [x, y] of [[4, 2], [6, -2], [-6, 4], [1, 5]] as Pt[]) grave(c, x, y);
+      wisp(c, 5, 4, 6, f);
+      wisp(c, -4, 6, 8, (f + 1) % 3);
+    } else if (style === 'beasts') {
+      cave(c, 8, 10, true, f);
+      bones(c, 5, 5); bones(c, -5, 6); bones(c, 2, 7);
+    } else {
+      // Tierbau: kleiner Erdhügel mit Loch
+      const [hx, hy] = c.P(0, 0);
+      c.p.blob(hx, hy - 3, 8, 4, (x, y) => (y < hy - 4 ? 'e2' : x > hx ? 'e2' : 'e1'));
+      c.p.blob(hx - 1, hy - 2, 2.5, 1.8, 'outline');
+      bones(c, 5, 4);
+      const [gx, gy] = c.P(-5, 4);
+      for (let i = 0; i < 3; i++) c.p.set(gx + i * 2, gy - 1 - (i % 2), 'g2');
+    }
+  });
+}
+
+export function bossSpriteOf(f: CampStyle): BuildingSprite {
+  if (f === 'bandits' || f === 'den') return bossCampSprite();
+  return spriteFrames(56, 64, 3, (c, fr) => {
+    const { p, P } = c;
+    if (f === 'orcs') {
+      // Große Hütte mit Hörnern, Pfähle, zwei Feuer
+      for (let i = 0; i < 9; i++) { const [sx, sy] = P(-9 + i * 2, -9); p.rect(sx, sy - 9, 2, 9, i % 2 ? 'e0' : 'e1'); p.set(sx, sy - 10, 'pl2'); }
+      box(c, -6, 5, -6, 5, 0, 8, 'e1', 'e2', 'e2');
+      p.poly([P(-7, 6, 8), P(6, 6, 8), P(6, -7, 8), P(-0.5, -0.5, 20)], (x) => (x > c.cx ? 'g0' : 'm1'));
+      const [hx, hy] = P(-0.5, -0.5, 20);
+      p.line([hx, hy], [hx - 6, hy - 6], 'pl2');
+      p.line([hx, hy], [hx + 6, hy - 6], 'pl2');
+      winL(c, 5, -2, 0, 3, 5, 'outline');
+      skullPole(c, -8, 7);
+      skullPole(c, 8, 7);
+      campfire(c, 7, 2, fr);
+      flag(c, P(-8, 0, 9), fr, 'g0', 'g2');
+    } else if (f === 'undead') {
+      // Schwarzer Turm des Lichkönigs mit violettem Leuchten
+      box(c, -4, 4, -4, 4, 0, 30, brick('s0', 'outline'), brick('s1', 's0'), 's1');
+      crenels(c, -4, 4, -4, 4, 30, brick('s0', 'outline'));
+      winL(c, 4, -1, 22, 2, 4, fr === 1 ? 'v2' : 'violet');
+      winR(c, 4, -1, 15, 2, 4, fr === 1 ? 'v2' : 'violet');
+      winL(c, 4, -2, 0, 3, 6, 'outline');
+      const [tx, ty] = P(0, 0, 33);
+      p.blob(tx, ty - 3, 3, 3, fr === 2 ? 'v2' : 'violet');
+      for (const [x, y] of [[7, 6], [-7, 5], [6, -5], [-3, 8], [9, 1]] as Pt[]) grave(c, x, y);
+      wisp(c, 7, 4, 8, fr); wisp(c, -6, 7, 10, (fr + 2) % 3);
+    } else {
+      // Drachenhort: großer Fels mit glühenden Augen und Goldhaufen
+      cave(c, 12, 22, true, fr);
+      const [gx, gy] = P(6, 7);
+      p.blob(gx, gy - 2, 5, 2.5, (x, y) => ((x + y) % 3 ? 'y1' : 'y2'));
+      bones(c, -7, 7); bones(c, -3, 9); bones(c, 9, 2);
+      const [sx, sy] = P(-2, -2, 22);
+      if (fr !== 2) c.smoke.push([sx - c.cx, sy - c.cy]);
+    }
+  });
+}

@@ -30,7 +30,7 @@ import {
   blessingChoiceHtml, chronicleHtml, dynastyHtml, endHtml, eventHtml, heirChoiceHtml, legacyHtml, outcomeHtml,
 } from './dynastyUi';
 import { img, resIcon } from './icons';
-import { duration, fmt, fmtRate, T } from './texts';
+import { denTitle, duration, fmt, fmtRate, ft, T } from './texts';
 
 export interface UiActions {
   build(type: BuildingType, x: number, y: number): boolean;
@@ -322,7 +322,7 @@ export class Ui {
     else if (sh.kind === 'camp') {
       const c = s.camps.find((q) => q.id === sh.id);
       html = c
-        ? `${this.header(c.boss ? T.dyn.bossCamp : T.camp.title, '', `<img class="thumb" src="${thumbUrl(this.r.campSprite(!!c.boss).frames[0], c.boss ? 'boss' : 'camp')}" alt="">`)}${campHtml(s, c)}${tributeHtml(s, c)}`
+        ? `${this.header(c.boss ? ft(s).bossCamp : c.den ? denTitle : ft(s).camp, '', `<img class="thumb" src="${thumbUrl(this.r.campSprite(!!c.boss, this.r.campStyle(s, c)).frames[0], `${c.boss ? 'boss' : 'camp'}:${this.r.campStyle(s, c)}`)}" alt="">`)}${campHtml(s, c)}${tributeHtml(s, c)}`
         : '';
     }
     else if (sh.kind === 'building') {

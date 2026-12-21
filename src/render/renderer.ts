@@ -3,7 +3,9 @@ import { BLOCK, blockXY, isOwned } from '../game/land';
 import { tileAt } from '../game/sim';
 import type { BuildingType, GameState } from '../game/types';
 import type { BuildingSprite } from './buildingSprites';
-import { bossCampSprite, buildingSprite, campSprite } from './buildingSprites';
+import { bossSpriteOf, buildingSprite, campSpriteOf } from './buildingSprites';
+import type { CampStyle } from './buildingSprites';
+import { factionOf } from '../game/world';
 import type { Decor, Ground } from './island';
 import { buildDecor, buildGhost, buildGround, Flora, groundLook, local, ownedBounds, tileTop, worldToTile } from './island';
 import { PAL } from './palette';
@@ -39,7 +41,6 @@ export class Renderer {
   radius: { x: number; y: number; r: number } | null = null;
   private decor: Decor[] = [];
   private spriteCache = new Map<string, BuildingSprite>();
-  private campSp: BuildingSprite | null = null;
   private smoke: Smoke[] = [];
   private smokeTimer = 0;
   private clouds: { c: HTMLCanvasElement; x: number; y: number; speed: number }[] = [];
@@ -61,11 +62,17 @@ export class Renderer {
     return s;
   }
 
-  campSprite(boss = false): BuildingSprite {
-    if (boss) return (this.bossSp ??= bossCampSprite());
-    return (this.campSp ??= campSprite());
+  private campSps = new Map<string, BuildingSprite>();
+  /** Lagerbild je Fraktion (Endboss, Tierbau oder normales Lager). */
+  campSprite(boss = false, style: CampStyle = 'bandits'): BuildingSprite {
+    const k = `${boss}:${style}`;
+    let sp = this.campSps.get(k);
+    if (!sp) this.campSps.set(k, (sp = boss ? bossSpriteOf(style) : campSpriteOf(style)));
+    return sp;
   }
-  private bossSp?: BuildingSprite;
+  campStyle(s: GameState, c: { boss?: boolean; den?: boolean }): CampStyle {
+    return c.den ? 'den' : factionOf(s);
+  }
 
   /** Neu aufbauen, wenn sich Karte oder Gebäude geändert haben. */
   sync(s: GameState) {
@@ -203,7 +210,7 @@ export class Renderer {
     }
     if (s.camps.length) {
       for (const c of s.camps) {
-        const sp = this.campSprite(!!c.boss);
+        const sp = this.campSprite(!!c.boss, this.campStyle(s, c));
         const [wx, wy] = local(c.x, c.y, 0, 0);
         const frame = Math.floor(t * 4 + c.id) % sp.frames.length;
         items.push({ y: wy + 0.1, draw: () => ctx.drawImage(sp.frames[frame], wx - sp.ax, wy - sp.ay) });
@@ -377,7 +384,7 @@ export class Renderer {
       }
       for (const c of s.camps) {
           const [wx, wy] = local(c.x, c.y, 0, 0);
-          for (const [dx, dy] of this.campSprite(!!c.boss).smoke) this.smoke.push({ x: wx + dx, y: wy + dy, age: 0, life: 2 + Math.random(), drift: 2 + Math.random() * 2 });
+          for (const [dx, dy] of this.campSprite(!!c.boss, this.campStyle(s, c)).smoke) this.smoke.push({ x: wx + dx, y: wy + dy, age: 0, life: 2 + Math.random(), drift: 2 + Math.random() * 2 });
         }
     }
     for (const p of this.smoke) {

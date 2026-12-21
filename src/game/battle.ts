@@ -5,8 +5,9 @@
  */
 import {
   ABILITIES, ENEMIES, HEROES, INJURY_TIME, UNITS, armyPct, campPower, counter, giveHeroXp, heroReady, heroStats, makeItem, spellMana,
-  towerGuards, towerStats, unitStats,
+  BOSS_TYPES, isUndead, towerGuards, towerStats, unitStats,
 } from './military';
+import { isNight, NIGHT_UNDEAD } from './world';
 import { gainMastery, hasPerk } from './paths';
 import { landBuyable } from './land';
 import type { AbilityId, UnitClass } from './military';
@@ -57,6 +58,25 @@ export interface BGroup {
   shotAt: number;
 }
 
+export type BannerKey =
+  | 'summon' | 'rage' | 'swing'
+  | 'drums' | 'frenzy' | 'stomp'
+  | 'raise' | 'drain' | 'frost'
+  | 'breath' | 'flight' | 'claw';
+
+/** Was der Boss in Phase 2 und 3 und bei seinem wiederkehrenden Schlag tut (nur Anzeige-Schlüssel). */
+export const BOSS_BANNERS: Record<string, [BannerKey, BannerKey, BannerKey]> = {
+  king: ['summon', 'rage', 'swing'],
+  chief: ['drums', 'frenzy', 'stomp'],
+  lich: ['raise', 'drain', 'frost'],
+  dragon: ['breath', 'flight', 'claw'],
+};
+export const DRAGON_FLY = 8;
+export const DRAGON_FLY_EVERY = 20;
+export const BREATH = 0.12;
+export const DRAIN = 0.04;
+export const FRENZY = 1.3;
+
 export interface Fx {
   kind: 'arrow' | 'stone' | 'volley' | 'swing' | 'fire' | 'ice' | 'cleave';
   from: number;
@@ -86,9 +106,14 @@ export interface Battle {
   /** Noch nicht verrechnete Zeit aus kurzen Bildern. */
   acc?: number;
   /** Nur beim Endboss. */
-  boss: null | { king: number; phase: number; nextSwing: number; smokeUntil: number; summon: number };
+  boss: null | {
+    /** Gruppe des Endbosses. */
+    king: number; kind: EnemyType; phase: number; nextSwing: number; smokeUntil: number; summon: number;
+    /** Drache: fliegt bis zu diesem Zeitpunkt (nur Fernkämpfer treffen). */
+    flyUntil?: number; nextFly?: number;
+  };
   /** Kurze Meldung in der Kampfansicht, z. B. „Der Räuberkönig ruft Verstärkung!“ */
-  banner: null | { key: 'summon' | 'rage' | 'swing'; at: number };
+  banner: null | { key: BannerKey; at: number };
 }
 
 export const groupCount = (g: BGroup) => (g.pool <= 1e-6 ? 0 : Math.ceil(g.pool / g.hpPer - 1e-9));
@@ -121,9 +146,13 @@ export function createBattle(s: GameState, camp: Camp, f: Formation = s.formatio
     const st = towerStats(s);
     add({ side: 0, key: 'tower', kind: 'tower', cls: 'ranged', ranged: true, big: false, row: 'back', hpPer: st.hp, atk: st.atk }, tw);
   }
+  // Untote sind nachts stärker
+  const night = isNight(s.simTime);
   for (const u of camp.units) {
     const d = ENEMIES[u.type];
-    add({ side: 1, key: u.type, kind: 'enemy', cls: d.cls, ranged: d.ranged, big: !!d.big, row: d.row, hpPer: d.hp, atk: d.atk }, u.count);
+    const m = night && isUndead(u.type) ? 1 + NIGHT_UNDEAD : 1;
+    const ch = s.challenges?.includes('strong') ? 2 : 1;
+    add({ side: 1, key: u.type, kind: 'enemy', cls: d.cls, ranged: d.ranged, big: !!d.big, row: d.row, hpPer: d.hp * m * ch, atk: d.atk * m * ch }, u.count);
   }
   const cdFactor = 1 - armyPct(s, 'cooldown');
   const abilities: Battle['abilities'] = [];
@@ -134,14 +163,15 @@ export function createBattle(s: GameState, camp: Camp, f: Formation = s.formatio
   }
   if (hasPerk(s, 'mage', 1)) abilities.push({ id: 'fireball', readyAt: 2, mana: spellMana(s, 'fireball') });
   if (hasPerk(s, 'mage', 3)) abilities.push({ id: 'icewall', readyAt: 2, mana: spellMana(s, 'icewall') });
-  const king = camp.boss ? groups.find((g) => g.key === 'king') : undefined;
-  const thugs = camp.units.find((u) => u.type === 'thug')?.count ?? 4;
+  const king = camp.boss ? groups.find((g) => BOSS_TYPES.includes(g.key as EnemyType)) : undefined;
+  const grunt = camp.units.find((u) => !BOSS_TYPES.includes(u.type) && ENEMIES[u.type].row === 'front' && !ENEMIES[u.type].big);
+  const thugs = grunt?.count ?? 4;
   return {
     campId: camp.id, t: 0, groups, abilities, mana: Math.floor(s.resources.mana), manaUsed: 0, until: {}, trait: camp.trait, used: 0, result: null, fx: [], rnd,
     archersAtStart: f.join.archer ? s.army.archer.count : 0, cdFactor,
     morale: [MORALE[0] + rnd() * (MORALE[1] - MORALE[0]), MORALE[0] + rnd() * (MORALE[1] - MORALE[0])],
     maxT: camp.boss ? BOSS_MAX : BATTLE_MAX,
-    boss: king ? { king: king.id, phase: 1, nextSwing: 8, smokeUntil: -1, summon: Math.max(4, Math.round(thugs * 0.8)) } : null,
+    boss: king ? { king: king.id, kind: king.key as EnemyType, phase: 1, nextSwing: 8, smokeUntil: -1, summon: Math.max(4, Math.round(thugs * 0.8)) } : null,
     banner: null,
   };
 }
@@ -214,37 +244,69 @@ export function useAbility(b: Battle, id: AbilityId): boolean {
 
 const active = (b: Battle, id: AbilityId) => (b.until[id] ?? -1) > b.t;
 
-/** Einen kleinen Schritt weiterrechnen. */
+/** Verstärkung für den Boss: eine neue Gruppe Fußvolk seiner Fraktion. */
+function summonGroup(b: Battle, type: EnemyType, count: number) {
+  if (count <= 0) return;
+  const d = ENEMIES[type];
+  b.groups.push({
+    id: b.groups.length, side: 1, key: type, kind: 'enemy', cls: d.cls, ranged: d.ranged, big: false, row: d.row, hpPer: d.hp,
+    atk: d.atk, pool: d.hp * count, maxPool: d.hp * count, startCount: count, target: -1, hitAt: -9, shotAt: -9, luck: 1,
+  });
+}
+
+/** Endboss: zwei Phasenwechsel (unter 60 % und 30 %) und ein wiederkehrender Schlag, je Boss verschieden. */
 function bossTick(b: Battle) {
   const st = b.boss!;
   const king = b.groups[st.king];
   if (!alive(king)) return;
+  const [b2, b3, bHit] = BOSS_BANNERS[st.kind] ?? BOSS_BANNERS.king;
   const share = king.pool / king.maxPool;
+  const own = () => b.groups.filter((g) => g.side === 0 && alive(g) && g.kind !== 'tower');
   if (st.phase === 1 && share < BOSS_PHASES[0]) {
     st.phase = 2;
-    const d = ENEMIES.thug;
-    b.groups.push({
-      id: b.groups.length, side: 1, key: 'thug', kind: 'enemy', cls: d.cls, ranged: false, big: false, row: 'front', hpPer: d.hp,
-      atk: d.atk, pool: d.hp * st.summon, maxPool: d.hp * st.summon, startCount: st.summon, target: -1, hitAt: -9, shotAt: -9, luck: 1,
-    });
-    b.banner = { key: 'summon', at: b.t };
+    b.banner = { key: b2, at: b.t };
+    if (st.kind === 'king') summonGroup(b, 'thug', st.summon);
+    else if (st.kind === 'chief') summonGroup(b, 'orc', st.summon);
+    else if (st.kind === 'lich') {
+      // Die Toten erheben sich: Gefallene kommen als Skelette zurück
+      const fallen = b.groups.filter((g) => g.side === 1 && g.id !== king.id).reduce((a, g) => a + (g.startCount - groupCount(g)), 0);
+      summonGroup(b, 'skeleton', Math.max(st.summon, Math.round(fallen * 0.4)));
+    } else if (st.kind === 'dragon') {
+      // Flammenatem trifft alle eigenen Gruppen
+      for (const g of own()) {
+        g.pool = Math.max(0, g.pool - g.pool * BREATH * (active(b, 'shieldwall') ? SHIELD : 1));
+        g.hitAt = b.t;
+        b.fx.push({ kind: 'fire', from: king.id, to: g.id, at: b.t });
+      }
+    }
   }
   if (st.phase === 2 && share < BOSS_PHASES[1]) {
     st.phase = 3;
-    st.smokeUntil = b.t + SMOKE_TIME;
-    b.banner = { key: 'rage', at: b.t };
+    b.banner = { key: b3, at: b.t };
+    if (st.kind === 'king') st.smokeUntil = b.t + SMOKE_TIME;
+    if (st.kind === 'dragon') { st.flyUntil = b.t + DRAGON_FLY; st.nextFly = b.t + DRAGON_FLY_EVERY; }
   }
-  // Kettenschwung: trifft alle eigenen Gruppen in der vorderen Reihe
+  // Drache: steigt immer wieder auf
+  if (st.kind === 'dragon' && st.phase === 3 && st.nextFly !== undefined && b.t >= st.nextFly) {
+    st.flyUntil = b.t + DRAGON_FLY;
+    st.nextFly = b.t + DRAGON_FLY_EVERY;
+    b.banner = { key: 'flight', at: b.t };
+  }
+  // Lichkönig: raubt Lebenskraft
+  if (st.kind === 'lich' && st.phase === 3) king.pool = Math.min(king.maxPool, king.pool + king.maxPool * DRAIN * BATTLE_DT / 4);
+  // Wiederkehrender Schlag: vordere Reihe (Kette, Stampfen, Klauen) oder beim Lich die hintere Reihe (Frost)
   if (b.t >= st.nextSwing) {
     st.nextSwing = b.t + BOSS_SWING_EVERY;
-    for (const g of b.groups) {
-      if (g.side !== 0 || !alive(g) || g.row !== 'front') continue;
-      const d = king.atk * 1.2 * (active(b, 'shieldwall') ? SHIELD : 1) * (st.phase === 3 ? BOSS_RAGE : 1);
+    const row = st.kind === 'lich' ? 'back' : 'front';
+    let targets = own().filter((g) => g.row === row);
+    if (!targets.length) targets = own();
+    for (const g of targets) {
+      const d = king.atk * 1.2 * (active(b, 'shieldwall') ? SHIELD : 1) * (st.phase === 3 && st.kind !== 'dragon' ? BOSS_RAGE : 1);
       g.pool = Math.max(0, g.pool - d);
       g.hitAt = b.t;
-      b.fx.push({ kind: 'swing', from: king.id, to: g.id, at: b.t });
+      b.fx.push({ kind: st.kind === 'lich' ? 'ice' : 'swing', from: king.id, to: g.id, at: b.t });
     }
-    if (!b.banner || b.t - b.banner.at > 3) b.banner = { key: 'swing', at: b.t };
+    if (!b.banner || b.t - b.banner.at > 3) b.banner = { key: bHit, at: b.t };
   }
 }
 
@@ -264,12 +326,16 @@ export function battleTick(b: Battle) {
     } else {
       if (b.trait === 'warcry') d *= 1.15;
       if (b.trait === 'ambush' && b.t < 10) d *= 1.4;
-      if (b.boss && g.id === b.boss.king && b.boss.phase === 3) d *= BOSS_RAGE;
+      if (b.boss && g.id === b.boss.king && b.boss.phase === 3 && b.boss.kind !== 'dragon' && b.boss.kind !== 'lich') d *= BOSS_RAGE;
+      // Blutrausch des Orkhäuptlings: alle Orks schlagen härter zu
+      if (b.boss && b.boss.kind === 'chief' && b.boss.phase === 3) d *= FRENZY;
     }
     if (g.side === 0 && g.ranged && b.boss && b.t < b.boss.smokeUntil) d *= SMOKE;
     if (tgt.side === 0 && active(b, 'shieldwall')) d *= SHIELD;
     if (g.side === 1 && active(b, 'icewall')) d *= ICEWALL;
     if (tgt.side === 1 && b.trait === 'palisade' && g.cls !== 'siege') d *= 0.75;
+    // Der fliegende Drache: Nahkämpfer erreichen ihn kaum
+    if (b.boss && tgt.id === b.boss.king && (b.boss.flyUntil ?? -1) > b.t && !g.ranged) d *= 0.1;
     dmg.set(tgt, (dmg.get(tgt) ?? 0) + d);
     if (g.ranged && b.t - g.shotAt > 1.1) {
       g.shotAt = b.t;
@@ -337,6 +403,8 @@ export interface BattleResult {
 
 export function lootFor(camp: Camp): Cost {
   const p = campPower(camp);
+  // Tierbauten: Fleisch und Felle statt Gold
+  if (camp.den) return { fish: Math.round(p * 1.6), wood: Math.round(p * 0.4), gold: Math.round(p * 0.5) };
   const c: Cost = { wood: Math.round(p * 1.2), stone: Math.round(p * 0.8), gold: Math.round(p * 1.5), fish: Math.round(p * 0.5) };
   if (p > 200) c.iron = Math.round(p * 0.08);
   return c;

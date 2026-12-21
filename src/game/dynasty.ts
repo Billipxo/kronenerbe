@@ -9,6 +9,7 @@ import { hash, mulberry32 } from './rng';
 import { cap, castleLevel, citizens, newGame } from './sim';
 import { MASTERY_AT, MAX_MASTERY, hasPerk, masteryLevel, wonderStages } from './paths';
 import { PATHS } from './types';
+import { biomeOf, factionOf } from './world';
 import type { ChronicleEntry, DynastyEnd, EndReason, FamePart, GameState, Heir, Meta, Path, Resource } from './types';
 
 export function newMeta(): Meta {
@@ -170,7 +171,7 @@ export function endDynasty(s: GameState, reason: EndReason, now = Date.now()): D
   m.fameTotal += total;
   if (s.heir) {
     const entry: ChronicleEntry = {
-      no: m.dynasty, heir: s.heir, seed: s.seed, landscape: 'meadow', startedAt: s.createdAt, endedAt: now,
+      no: m.dynasty, heir: s.heir, seed: s.seed, landscape: biomeOf(s), faction: factionOf(s), startedAt: s.createdAt, endedAt: now,
       playSeconds: Math.round(s.simTime), reason, fame: total, settlement: s.settlement, castle: castleLevel(s),
       citizens: citizens(s), battlesWon: s.stats.battlesWon, blessings: [...s.blessings],
       mastery: Object.fromEntries(PATHS.map((p) => [p, masteryLevel(s, p)])) as Record<Path, number>,
