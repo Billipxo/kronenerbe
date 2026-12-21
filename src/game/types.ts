@@ -288,6 +288,8 @@ export interface ChronicleEntry {
   blessings: string[];
   /** Meisterschaftsstufen am Ende (ab Etappe 5). */
   mastery?: Record<Path, number>;
+  /** Gewählte Herausforderungen (ab Etappe 6). */
+  challenges?: string[];
 }
 
 export interface Meta {

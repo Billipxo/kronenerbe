@@ -10,6 +10,7 @@ import { livesHtml } from './armyUi';
 import { img, resIcon } from './icons';
 import { duration, FACTION_TEXT, fmt, ft, T } from './texts';
 import { biomeOf } from '../game/world';
+import { ACHIEVEMENTS, challengeFamePct, CHALLENGES, challengeUnlocked, titles } from '../game/feats';
 import type { Faction } from '../game/world';
 
 const D = T.dyn;
@@ -56,7 +57,33 @@ export function heirChoiceHtml(s: GameState): string {
       <div class="small">${D.landscapeInfo[biomeOf(s)]}</div>
       <div class="small">${D.enemyLine(ft(s).name)}</div></div>
     ${legacy ? `<div class="row"><button class="btn" data-d="legacy">${D.legacyTitle} · ${D.fame(Math.floor(s.meta.fame))}</button></div>` : ''}
+    ${challengesHtml(s)}
     <div class="heirs">${s.heirChoices.map((h, i) => heirCard(h, i)).join('')}</div>`;
+}
+
+function challengesHtml(s: GameState): string {
+  if (!s.meta.chronicle.length) return '';
+  const F = T.feats;
+  const rows = CHALLENGES.map((c) => {
+    const open = challengeUnlocked(s.meta, c), on = s.challenges.includes(c.id);
+    const [name, info] = F.challenges[c.id];
+    return `<li class="${open ? '' : 'muted'}"><label class="chal"><input type="checkbox" data-d="chal" data-id="${c.id}" ${on ? 'checked' : ''} ${open ? '' : 'disabled'}>
+      <b>${name}</b> <span class="small">${open ? F.bonus(c.fame) : F.locked(c.after)}</span></label><div class="small muted">${info}</div></li>`;
+  }).join('');
+  return `<div class="challenges"><b>${F.challengesTitle}</b>${s.challenges.length ? ` · ${F.bonus(challengeFamePct(s))}` : ''}
+    <p class="small muted">${F.challengesInfo}</p><ul class="plain">${rows}</ul></div>`;
+}
+
+export function achievementsHtml(s: GameState): string {
+  const F = T.feats, m = s.meta;
+  const rows = ACHIEVEMENTS.map((a) => {
+    const have = m.achievements.includes(a.id);
+    const [name, info] = F.ach[a.id];
+    return `<li class="${have ? '' : 'muted'}">${img(resIcon(have ? 'star' : 'crate'), have ? 'ico' : 'ico dim')} <b>${name}</b>
+      <span class="small">${info} · +${a.fame} ${T.dyn.fameShort}${a.title ? ` · ${F.titles[a.id]}` : ''}</span></li>`;
+  }).join('');
+  const ts = titles(m).map((id) => F.titles[id]);
+  return `<p class="small">${F.achInfo}</p><p class="small muted">${F.count(m.achievements.length, ACHIEVEMENTS.length)}${ts.length ? ` · ${F.titleLine(ts)}` : ''}</p><ul class="plain ach">${rows}</ul>`;
 }
 
 /* ---------------- Segen ---------------- */
@@ -140,7 +167,9 @@ export function dynastyHtml(s: GameState, confirm: boolean): string {
     ${buffs.length ? `<h3>${D.buffsTitle}</h3><ul class="blist">${buffs.map((b) => `<li class="${isGood(b.effect as never) ? 'pro' : 'con'}">${D.effectText(b.effect)} · ${duration(b.until - s.simTime)}</li>`).join('')}</ul>` : ''}
     <h3>${D.fameNow}</h3>${fameHtml(fameParts(s))}
     <p class="muted small">${D.fame(Math.floor(s.meta.fame))} · ${D.legacyTitle}: ${Object.values(s.meta.legacy).reduce((a, b) => a + b, 0)}</p>
-    <div class="row"><button class="btn" data-d="chronicle">${D.chronicle}</button><button class="btn" data-d="legacy">${D.legacyTitle}</button></div>
+    ${s.challenges.length ? `<p class="small"><b>${T.feats.active}:</b> ${s.challenges.map((c) => T.feats.challenges[c]?.[0] ?? c).join(', ')} (${T.feats.bonus(challengeFamePct(s))})</p>` : ''}
+    ${titles(s.meta).length ? `<p class="small muted">${T.feats.titleLine(titles(s.meta).map((id) => T.feats.titles[id]))}</p>` : ''}
+    <div class="row"><button class="btn" data-d="chronicle">${D.chronicle}</button><button class="btn" data-d="legacy">${D.legacyTitle}</button><button class="btn" data-d="achievements">${T.feats.achTitle}</button></div>
     <h3>${D.abdicate}</h3><p class="muted small">${D.abdicateInfo}</p>
     <div class="row">${confirm
       ? `<button class="btn danger" data-d="abdicateYes">${D.abdicateYes}</button><button class="btn" data-d="abdicateNo">${T.cancel}</button>`

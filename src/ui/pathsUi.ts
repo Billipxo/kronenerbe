@@ -51,6 +51,7 @@ export function waysHtml(s: GameState): string {
 
 /** Markt: Preise, Kaufen und Verkaufen, Karawanen. */
 export function marketHtml(s: GameState, caravanRes: Resource): string {
+  if (s.challenges?.includes('notrade')) return `<h3>${W().market.title}</h3><p class="muted">${T.feats.noTrade}</p>`;
   const limit = cap(s);
   const lot = tradeLot(s, limit);
   const rows = TRADE_GOODS.filter((r) => r !== 'mana' || s.resources.mana > 0 || s.buildings.some((b) => b.type === 'magetower')).map((r) => {

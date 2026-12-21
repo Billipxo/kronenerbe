@@ -127,7 +127,7 @@ const DYN = {
   fameShort: 'Ruhm',
   fameParts: {
     settlement: 'Siedlungsstufe', castle: 'Burgstufe', citizens: 'Bürger', battles: 'Gewonnene Kämpfe', research: 'Forschung', boss: 'Endboss besiegt',
-    mastery: 'Meisterschaften', wonders: 'Wunderbauten', tourney: 'Turniersiege',
+    mastery: 'Meisterschaften', wonders: 'Wunderbauten', tourney: 'Turniersiege', challenge: 'Herausforderungen',
   } as Record<string, string>,
   fameNow: 'Ruhm, wenn die Dynastie jetzt endet:',
   chooseHeir: 'Wähle deinen Erben',
@@ -427,7 +427,52 @@ const ADV = {
   },
 };
 
+const FEATS = {
+  challengesTitle: 'Herausforderungen',
+  challengesInfo: 'Freiwillig und nur jetzt wählbar. Jede macht das Spiel schwerer und bringt am Ende mehr Ruhm.',
+  challenges: {
+    notrade: ['Kein Handel', 'Markt und Karawanen bleiben geschlossen.'],
+    winter: ['Ewiger Winter', 'Es bleibt immer Winter: weniger Ernte, mehr Hunger, Holz zum Heizen.'],
+    strong: ['Gegner doppelt so stark', 'Alle Gegner haben doppelt so viel Leben und Angriff.'],
+    fragile: ['Zerbrechliche Burg', 'Die Burg hat nur ein Leben.'],
+  } as Record<string, [string, string]>,
+  locked: (n: number) => `Frei nach ${n} ${n === 1 ? 'Dynastie' : 'Dynastien'}`,
+  bonus: (p: number) => `+${p} % Ruhm`,
+  active: 'Herausforderungen dieser Dynastie',
+  noTrade: 'Herausforderung „Kein Handel“: Markt und Karawanen sind geschlossen.',
+  achTitle: 'Erfolge',
+  achInfo: 'Erfolge gelten für alle Dynastien und bringen Ruhm. Manche verleihen einen Titel.',
+  ach: {
+    firstWin: ['Erster Sieg', 'Gewinne einen Kampf.'],
+    town: ['Stadtgründer', 'Mache dein Dorf zur Stadt.'],
+    kingdom: ['Königreich', 'Erreiche die Stufe Königreich.'],
+    veteran: ['Kriegserfahren', 'Gewinne 25 Kämpfe in einer Dynastie.'],
+    explorer: ['Entdecker', 'Schicke 10 Expeditionen los.'],
+    collector: ['Sammler', 'Vervollständige einen Artefakt-Satz.'],
+    jouster: ['Turnierheld', 'Gewinne 5 Turniere in einer Dynastie.'],
+    master: ['Meister', 'Bringe einen Weg auf Stufe 5.'],
+    rich: ['Goldgrube', 'Habe 5000 Gold auf einmal.'],
+    slayer: ['Bezwinger', 'Besiege einen Endboss.'],
+    dynasty3: ['Stammvater', 'Beende drei Dynastien.'],
+    wanderer: ['Weltenbummler', 'Herrsche einmal in jeder Landschaft.'],
+    challenger: ['Wagemutig', 'Beende eine Dynastie mit einer Herausforderung.'],
+  } as Record<string, [string, string]>,
+  titles: {
+    kingdom: 'Herrscher aller Lande', collector: 'Hüter der Schätze', jouster: 'Turnierheld', slayer: 'Bezwinger',
+    dynasty3: 'Ahnherr', wanderer: 'Weltenbummler',
+  } as Record<string, string>,
+  titleLine: (t: string[]) => `Titel: ${t.join(', ')}`,
+  got: (name: string, fame: number) => `Erfolg: ${name} (+${fame} Ruhm)`,
+  count: (n: number, all: number) => `${n} von ${all}`,
+};
+
 export const T = {
+  audio: {
+    title: 'Ton und Musik',
+    sound: (on: boolean) => `Geräusche: ${on ? 'an' : 'aus'}`,
+    music: (on: boolean) => `Musik: ${on ? 'an' : 'aus'}`,
+  },
+  feats: FEATS,
   adv: ADV,
   world: WORLD,
   title: 'Kronenerbe',

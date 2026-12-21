@@ -1,4 +1,5 @@
 /** Ritterturnier: Lanzenstechen als Timing-Minispiel. Drei Anritte, tippen, wenn der Zeiger in der Mitte ist. */
+import { sound } from '../audio/sound';
 import { finishTourney, lanceScore, TOURNEY_ROUNDS } from '../game/adventure';
 import type { TourneyResult } from '../game/adventure';
 import type { GameState, HeroId } from '../game/types';
@@ -72,6 +73,7 @@ export class TourneyView {
     if (this.done || this.shown >= 0) return;
     const p = lanceScore(Math.abs(this.pointer()));
     this.points.push(p);
+    sound.play(p > 0 ? 'lance' : 'click');
     this.shown = 0;
     (this.root.querySelector('.t-msg') as HTMLElement).textContent = A.hit[p];
   }
@@ -114,6 +116,7 @@ export class TourneyView {
   private finish() {
     this.done = true;
     this.result = finishTourney(this.s, this.hero, this.points);
+    sound.play(this.result?.win ? 'fanfare' : 'lose');
     const r = this.result;
     const el = this.root.querySelector('.b-result') as HTMLElement;
     el.classList.remove('hidden');

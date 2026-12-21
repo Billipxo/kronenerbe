@@ -1,5 +1,7 @@
 import { generateWorld } from './game/land';
 import { isNight, seasonAt, weatherAt } from './game/world';
+import { achievementById } from './game/feats';
+import { sound } from './audio/sound';
 import type { Biome } from './game/world';
 import '@fontsource/pixelify-sans/600.css';
 import '@fontsource/atkinson-hyperlegible/400.css';
@@ -55,6 +57,7 @@ async function main() {
     build(type, x, y) {
       const res = build(state, type, x, y);
       if (!res.ok) return false;
+      sound.play('build');
       r.sync(state);
       void save();
       return true;
@@ -149,7 +152,16 @@ async function main() {
     ui.hint(T.hints.welcome);
   }
 
+  // Ton erst nach der ersten Berührung; Knöpfe klicken leise.
+  sound.setSound(state.settings.sound);
+  sound.setMusic(state.settings.music);
+  window.addEventListener('pointerdown', () => sound.unlock(), { capture: true });
+  document.addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).closest('button')) sound.play('click');
+  }, { capture: true });
+
   document.addEventListener('visibilitychange', () => {
+    sound.pause(document.hidden);
     if (document.hidden) void save();
     else {
       resume();
@@ -170,6 +182,9 @@ async function main() {
     if (ev.hero) msgs.push(T.away.hero(T.heroes[ev.hero as 'konrad'].name));
     if (ev.event) msgs.push(T.dyn.eventNew(T.dyn.events[ev.event]?.title ?? ''));
     if (ev.journeys) msgs.push(T.adv.back(ev.journeys));
+    if (ev.achievements?.length) sound.play('fanfare');
+    if (ev.journeys || ev.caravanGold) sound.play('coin');
+    for (const id of ev.achievements ?? []) msgs.push(T.feats.got(T.feats.ach[id]?.[0] ?? id, achievementById(id)?.fame ?? 0));
     if (ev.caravanGold) msgs.push(T.ways.caravan.back(Math.round(ev.caravanGold)));
     if (ev.boss) {
       r.sync(state);

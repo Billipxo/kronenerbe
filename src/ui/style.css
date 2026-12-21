@@ -350,3 +350,6 @@ ul.journeys .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap
 #tourney .t-bottom { position: absolute; left: 12px; right: 12px; bottom: calc(18px + var(--safe-b)); }
 #tourney .t-tap { min-height: 72px; font-size: 22px; }
 #tourney .b-result .panel { text-align: center; }
+.challenges { background: var(--parch-l); border: 2px solid var(--wood); padding: 8px 10px; margin: 6px 0 10px; }
+.challenges label.chal { display: flex; align-items: center; gap: 6px; min-height: 36px; }
+.challenges input { width: 22px; height: 22px; accent-color: var(--wood); }

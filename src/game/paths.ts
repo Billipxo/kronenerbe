@@ -148,10 +148,13 @@ export function tradeLot(_s: GameState, capValue: number): number {
   return Math.max(10, Math.round((capValue * 0.05) / 10) * 10);
 }
 
+/** Herausforderung „Kein Handel“. */
+const noTrade = (s: GameState) => (s.challenges ?? []).includes('notrade');
+
 export type TradeProblem = 'market' | 'goods' | 'gold' | 'full' | null;
 
 export function tradeProblem(s: GameState, r: Resource, sell: boolean, lot: number, capValue: number): TradeProblem {
-  if (!hasMarket(s)) return 'market';
+  if (!hasMarket(s) || noTrade(s)) return 'market';
   if (sell) {
     if (s.resources[r] < lot) return 'goods';
     if (s.resources.gold >= capValue) return 'full';
@@ -215,7 +218,7 @@ export function caravanGold(s: GameState, route: number, r: Resource, amount: nu
 export type CaravanProblem = 'perk' | 'busy' | 'goods' | null;
 
 export function caravanProblem(s: GameState, r: Resource, capValue: number): CaravanProblem {
-  if (!hasPerk(s, 'merchant', 2) || !hasMarket(s)) return 'perk';
+  if (!hasPerk(s, 'merchant', 2) || !hasMarket(s) || noTrade(s)) return 'perk';
   if (s.caravans.length >= maxCaravans(s)) return 'busy';
   if (s.resources[r] < Math.min(caravanLoad(s, capValue), 20)) return 'goods';
   return null;

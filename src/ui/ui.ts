@@ -1,4 +1,6 @@
 import { advAction, advHtml } from './adventureUi';
+import { toggleChallenge } from '../game/feats';
+import { sound } from '../audio/sound';
 import type { AdvSel, AdvTab } from './adventureUi';
 import { TourneyView } from './tourneyView';
 import { biomeOf, isNight, seasonInfo, weatherAt } from '../game/world';
@@ -31,7 +33,7 @@ import { buyLand, castSpell, payTribute, purify, sendCaravan, trade, tradeLot } 
 import type { SpellId } from '../game/paths';
 import { landExtraHtml, marketHtml, spellsHtml, tributeHtml, waysHtml, wonderHtml } from './pathsUi';
 import {
-  blessingChoiceHtml, chronicleHtml, dynastyHtml, endHtml, eventHtml, heirChoiceHtml, legacyHtml, outcomeHtml,
+  blessingChoiceHtml, chronicleHtml, dynastyHtml, endHtml, eventHtml, heirChoiceHtml, legacyHtml, outcomeHtml, achievementsHtml,
 } from './dynastyUi';
 import { img, resIcon } from './icons';
 import { denTitle, duration, fmt, fmtRate, ft, T } from './texts';
@@ -548,6 +550,7 @@ export class Ui {
         break;
       case 'upgrade':
         if (sh.kind === 'building' && upgrade(s, sh.id).ok) {
+          sound.play('build');
           const b = s.buildings.find((q) => q.id === sh.id)!;
           this.toast(T.upgraded(T.building[b.type], b.level));
           this.act.changed();
@@ -573,6 +576,7 @@ export class Ui {
         const r = el.dataset.r as Resource;
         const lot = tradeLot(s, cap(s));
         const g = trade(s, r, el.dataset.act === 'sell', cap(s));
+        if (g) sound.play('coin');
         if (g) this.toast(el.dataset.act === 'sell' ? T.ways.market.sold(lot, T.res[r], g) : T.ways.market.bought(lot, T.res[r], g));
         this.act.changed();
         this.render(true);
@@ -996,6 +1000,7 @@ export class Ui {
   openHeirs() {
     this.lockedLive(() => heirChoiceHtml(this.s), (el, close) => {
       if (el.dataset.d === 'legacy') this.openLegacy();
+      else if (el.dataset.d === 'chal') toggleChallenge(this.s, el.dataset.id!);
       else if (el.dataset.d === 'heir' && chooseHeir(this.s, Number(el.dataset.i))) {
         close();
         this.gateEl = null;
@@ -1050,6 +1055,7 @@ export class Ui {
       if (!t) return;
       const d = t.dataset.d;
       if (d === 'chronicle') this.openChronicle();
+      else if (d === 'achievements') this.liveModal(T.feats.achTitle, () => achievementsHtml(this.s), () => undefined);
       else if (d === 'legacy') this.openLegacy();
       else if (d === 'openBless') this.openBlessing();
       else if (d === 'abdicate') confirm = true;
@@ -1125,6 +1131,8 @@ export class Ui {
     this.modal(
       `<div class="sheet-head"><div class="ttl"><h2>${T.menu}</h2><div class="sub">${T.savedAgo(ago)}</div></div>
         <button class="icon-btn" data-act="mclose" aria-label="${T.close}">${img(resIcon('close'), 'ico big')}</button></div>
+      <h3>${T.audio.title}</h3>
+      <div class="row"><button class="btn" data-m="snd">${T.audio.sound(this.s.settings.sound)}</button><button class="btn" data-m="mus">${T.audio.music(this.s.settings.music)}</button></div>
       <h3>${T.backup.title}</h3><p class="muted">${T.backup.info}</p>
       <div class="row"><button class="btn" data-m="show">${T.backup.show}</button><button class="btn" data-m="paste">${T.backup.paste}</button></div>
       <div class="m-area"></div>
@@ -1136,7 +1144,16 @@ export class Ui {
         root.addEventListener('click', async (e) => {
           const m = (e.target as HTMLElement).closest('[data-m]') as HTMLElement | null;
           if (!m) return;
-          if (m.dataset.m === 'show') {
+          if (m.dataset.m === 'snd' || m.dataset.m === 'mus') {
+            const st = this.s.settings;
+            if (m.dataset.m === 'snd') st.sound = !st.sound;
+            else st.music = !st.music;
+            sound.unlock();
+            sound.setSound(st.sound);
+            sound.setMusic(st.music);
+            m.textContent = m.dataset.m === 'snd' ? T.audio.sound(st.sound) : T.audio.music(st.music);
+            this.act.changed();
+          } else if (m.dataset.m === 'show') {
             area.innerHTML = `<textarea readonly rows="5">${esc(this.act.exportCode())}</textarea>
               <div class="row"><button class="btn primary" data-m="copy">${T.backup.copy}</button></div>`;
           } else if (m.dataset.m === 'copy') {

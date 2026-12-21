@@ -1,3 +1,4 @@
+import { achievementById } from '../src/game/feats';
 import { describe, expect, it } from 'vitest';
 import { autoAbilities, battleTick, createBattle, finishBattle } from '../src/game/battle';
 import {
@@ -195,7 +196,9 @@ describe('Ende, Ruhm und Vermächtnis', () => {
     expect(fame).toBeGreaterThanOrEqual(30);
     abdicate(s, 1000);
     expect(s.ended?.reason).toBe('abdicate');
-    expect(s.meta.fame).toBe(fame);
+    // Dazu kommt Ruhm aus Erfolgen (ab Etappe 6), hier „Erster Sieg“ und „Stadtgründer“.
+    const ach = s.meta.achievements.reduce((a, id) => a + (achievementById(id)?.fame ?? 0), 0);
+    expect(s.meta.fame).toBe(fame + ach);
     expect(s.meta.chronicle[0].reason).toBe('abdicate');
     // Nach dem Ende läuft nichts mehr
     const wood = s.resources.wood;

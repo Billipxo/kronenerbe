@@ -10,6 +10,7 @@ import { cap, castleLevel, citizens, newGame } from './sim';
 import { MASTERY_AT, MAX_MASTERY, hasPerk, masteryLevel, wonderStages } from './paths';
 import { PATHS } from './types';
 import { biomeOf, factionOf } from './world';
+import { challengeFamePct, checkAchievements, hasChallenge } from './feats';
 import type { ChronicleEntry, DynastyEnd, EndReason, FamePart, GameState, Heir, Meta, Path, Resource } from './types';
 
 export function newMeta(): Meta {
@@ -57,6 +58,7 @@ export function founder(seed: number): Heir {
 }
 
 export function maxLives(s: GameState): number {
+  if (hasChallenge(s, 'fragile')) return 1;
   return 3 + allEffects(s).reduce((a, e) => a + (e.kind === 'lives' ? e.n : 0), 0);
 }
 
@@ -156,6 +158,8 @@ export function fameParts(s: GameState, victory = false): FamePart[] {
     { key: 'tourney', value: s.tourney?.fame ?? 0 },
   ];
   if (victory) parts.push({ key: 'boss', value: FAME_BOSS });
+  const pct = challengeFamePct(s);
+  if (pct) parts.push({ key: 'challenge', value: Math.round((fameSum(parts) * pct) / 100) });
   return parts.filter((p) => p.value > 0);
 }
 
@@ -176,8 +180,10 @@ export function endDynasty(s: GameState, reason: EndReason, now = Date.now()): D
       playSeconds: Math.round(s.simTime), reason, fame: total, settlement: s.settlement, castle: castleLevel(s),
       citizens: citizens(s), battlesWon: s.stats.battlesWon, blessings: [...s.blessings],
       mastery: Object.fromEntries(PATHS.map((p) => [p, masteryLevel(s, p)])) as Record<Path, number>,
+      challenges: [...(s.challenges ?? [])],
     };
     m.chronicle.push(entry);
+    checkAchievements(s);
   }
   s.camps = [];
   s.event = null;

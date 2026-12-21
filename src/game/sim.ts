@@ -18,6 +18,7 @@ import type { Building, BuildingType, CitizenClass, Cost, GameState, Meta, Need,
 import { makeHeirs, maxLives, newMeta } from './dynasty';
 import { FIRST_EVENT_AT, updateEvents } from './events';
 import { updateJourneys } from './adventure';
+import { checkAchievements } from './feats';
 
 export const SAVE_VERSION = 6;
 /** Fester Takt der Simulation im laufenden Spiel (Sekunden). */
@@ -610,6 +611,8 @@ export interface StepEvents {
   caravanGold?: number;
   /** Heimgekehrte Expeditionen. */
   journeys?: number;
+  /** Neue Erfolge. */
+  achievements?: string[];
 }
 
 /**
@@ -708,6 +711,11 @@ export function step(s: GameState, dt: number, offline = false, ev: StepEvents =
   // Helden und Gegnerlager
   unlockHeroes(s, ev);
   updateJourneys(s, ev);
+  // Erfolge alle paar Sekunden prüfen
+  if (Math.floor(s.simTime / 5) !== Math.floor((s.simTime - dt) / 5)) {
+    const got = checkAchievements(s);
+    if (got.length) ev.achievements = [...(ev.achievements ?? []), ...got];
+  }
   updateThreat(s, offline, ev);
   updateEvents(s, dt, offline, ev);
   if (s.buffs.length && s.buffs[0].until <= s.simTime) s.buffs = s.buffs.filter((b) => b.until > s.simTime);

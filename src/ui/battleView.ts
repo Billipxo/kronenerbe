@@ -1,3 +1,4 @@
+import { sound } from '../audio/sound';
 import { maxLives } from '../game/dynasty';
 /** Kampfansicht: ein kleines Schlachtfeld im Pixel-Stil über der Karte. */
 import { abilityReady, battleAdvance, finishBattle, groupCount, resolveInstant, sideShare, useAbility } from '../game/battle';
@@ -139,6 +140,7 @@ export class BattleView {
     this.draw(performance.now() / 1000);
     this.renderHud();
     const r = finishBattle(this.s, this.b);
+    sound.play(r.win ? 'win' : 'lose');
     const res = this.root.querySelector('.b-result') as HTMLElement;
     const list = (c: Record<string, number | undefined>, names: Record<string, string>) =>
       Object.entries(c).filter(([, v]) => v).map(([k, v]) => `<li>${k in T.res ? img(resIcon(k as never)) : ''}<b>${v}</b> ${names[k] ?? k}</li>`).join('');
@@ -295,6 +297,7 @@ export class BattleView {
     const shown = g.kind === 'hero' || g.kind === 'tower' ? 1 : Math.min(4, Math.max(1, Math.ceil(n / 5)));
     const attacking = g.ranged ? b.t - g.shotAt < 0.3 : g.target >= 0 && Math.floor(t * 3 + g.id) % 2 === 0;
     const hit = b.t - g.hitAt < 0.12 && Math.floor(t * 20) % 2 === 0;
+    if (b.t - g.hitAt < 0.03 && Math.random() < 0.3) sound.play('hit');
     const charge = g.side === 0 && !g.ranged && (b.until.charge ?? -1) > b.t;
     for (let i = shown - 1; i >= 0; i--) {
       const ox = (i % 2) * -7 + Math.floor(i / 2) * -3, oy = (i % 2) * 3 - Math.floor(i / 2) * 5;

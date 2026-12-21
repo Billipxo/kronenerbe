@@ -18,7 +18,9 @@ import {
 } from '../src/game/adventure';
 import { heroReady } from '../src/game/military';
 import { sumPct } from '../src/game/effects';
-import { fameParts } from '../src/game/dynasty';
+import { fameParts, maxLives } from '../src/game/dynasty';
+import { checkAchievements, toggleChallenge } from '../src/game/feats';
+import { tradeProblem } from '../src/game/paths';
 import { SAVE_VERSION } from '../src/game/sim';
 
 beforeEach(() => {
@@ -243,12 +245,20 @@ describe('Spielstand Version 6', () => {
   it('ein Stand aus Etappe 5 lädt: Wiese gegen Banditen, keine Herausforderungen', () => {
     const s = started(3, 'desert', 'orcs') as unknown as Record<string, unknown>;
     s.version = 5;
-    delete s.world;
-    delete s.challenges;
+    for (const k of ['world', 'challenges', 'journeys', 'journeyCounter', 'finds', 'artifacts', 'maps', 'festNext', 'tourney']) delete s[k];
+    const meta = s.meta as Record<string, unknown>;
+    delete meta.collection;
+    delete meta.achievements;
     const m = migrate(s);
     expect(m.version).toBe(SAVE_VERSION);
     expect(m.world).toEqual({ biome: 'meadow', faction: 'bandits' });
     expect(m.challenges).toEqual([]);
+    expect(m.journeys).toEqual([]);
+    expect(m.artifacts).toEqual([]);
+    expect(m.maps).toBe(0);
+    expect(m.tourney).toEqual({ next: 0, wins: 0, fame: 0 });
+    expect(m.meta.collection).toEqual([]);
+    expect(m.meta.achievements).toEqual([]);
     for (let i = 0; i < 100; i++) step(m, 0.25);
   });
 
@@ -256,7 +266,13 @@ describe('Spielstand Version 6', () => {
     const s = started() as unknown as Record<string, unknown>;
     s.world = { biome: 'lava', faction: 7 };
     s.challenges = 'x';
+    s.journeys = [{ dest: 'nirgendwo', party: 'scout', endsAt: 5 }, { dest: 'grove', party: 'scout', endsAt: 99, seed: 1, id: 1, scale: 1 }];
+    s.artifacts = ['crown', 'crown', 'quatsch'];
+    s.tourney = null;
     const m = migrate(s);
+    expect(m.journeys.map((j) => j.dest)).toEqual(['grove']);
+    expect(m.artifacts).toEqual(['crown']);
+    expect(m.tourney.wins).toBe(0);
     expect(BIOMES).toContain(m.world.biome);
     expect(FACTIONS).toContain(m.world.faction);
     expect(m.challenges).toEqual([]);
@@ -380,5 +396,46 @@ describe('Expeditionen, Artefakte, Feste, Turniere', () => {
     const s = started();
     s.maps = 1;
     expect(landCost(s)).toEqual({});
+  });
+});
+
+describe('Herausforderungen und Erfolge', () => {
+  it('Herausforderungen werden nach und nach frei, nur vor der Erbenwahl wählbar, und bringen mehr Ruhm', () => {
+    const s = newGame(5, 0);
+    expect(toggleChallenge(s, 'notrade')).toBe(false);
+    s.meta.chronicle.push({ ...structuredClone(started().heirChoices[0] ?? {}), no: 1 } as never);
+    expect(toggleChallenge(s, 'notrade')).toBe(true);
+    expect(toggleChallenge(s, 'winter')).toBe(false);
+    expect(s.challenges).toEqual(['notrade']);
+    s.heirChoices[0].traits = [];
+    chooseHeir(s, 0);
+    expect(toggleChallenge(s, 'notrade')).toBe(false);
+    s.settlement = 2;
+    const parts = fameParts(s);
+    const base = parts.filter((p) => p.key !== 'challenge').reduce((a, p) => a + p.value, 0);
+    expect(parts.find((p) => p.key === 'challenge')?.value).toBe(Math.round(base * 0.2));
+  });
+
+  it('„Kein Handel“ schließt Markt und Karawanen, „Zerbrechliche Burg“ lässt ein Leben', () => {
+    const s = started();
+    place(s, 'market', 0, 0);
+    fill(s, 300);
+    expect(tradeProblem(s, 'wood', true, 10, cap(s))).toBeNull();
+    s.challenges = ['notrade', 'fragile'];
+    expect(tradeProblem(s, 'wood', true, 10, cap(s))).toBe('market');
+    expect(maxLives(s)).toBe(1);
+  });
+
+  it('Erfolge werden einmal vergeben und bringen Ruhm', () => {
+    const s = started();
+    const fame = s.meta.fame;
+    s.stats.battlesWon = 1;
+    expect(checkAchievements(s)).toEqual(['firstWin']);
+    expect(checkAchievements(s)).toEqual([]);
+    expect(s.meta.fame).toBe(fame + 2);
+    const ev: { achievements?: string[] } = {};
+    s.settlement = 2;
+    step(s, 5, false, ev);
+    expect(ev.achievements).toEqual(['town']);
   });
 });
